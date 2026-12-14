@@ -57,6 +57,7 @@
         portalFrozen: false,
         portalOwner: null,
         waterDeathRemaining: null,
+        waterDeathSource: null,
         hitFlashUntil: 0,
         dying: false,
         deathStartedAt: 0,
@@ -92,6 +93,13 @@
 
     closedRoomAtPosition(x, y) {
       return this.getRoomIndex().at(Math.floor(x / CONFIG.TILE_SIZE), Math.floor(y / CONFIG.TILE_SIZE));
+    },
+
+    isOpenAirRainAt(x, y) {
+      if (this.world?.depth) return false;
+      const weather = this.weatherAt?.();
+      if (weather !== "rain" && weather !== "storm") return false;
+      return !this.closedRoomAtPosition(x, y);
     },
 
     canMonsterAggro(mob) {
@@ -288,16 +296,31 @@
       ) {
         const spot = this.findMobSpawnTile(true);
         if (spot) {
-          this.spawnNaturalMonster(this.rollMonsterType(), spot.tx, spot.ty);
+          const x = (spot.tx + 0.5) * CONFIG.TILE_SIZE;
+          const y = (spot.ty + 0.5) * CONFIG.TILE_SIZE;
+          this.spawnNaturalMonster(
+            this.rollMonsterType({ allowEnderman: !this.isOpenAirRainAt(x, y) }),
+            spot.tx,
+            spot.ty
+          );
         }
       }
     },
 
-    rollMonsterType() {
+    rollMonsterType(options = {}) {
       const night = this.lucianNightKey();
       const available = !this.lucianSpawnNights?.has(night) && !(night === 1 && !this.firstNightLucianSpawned);
-      const roll = Math.random() * (available ? 28 : 27);
-      return roll < 10 ? "zombie" : roll < 18 ? "savage_archer" : roll < 23 ? "spider" : roll < 27 ? "enderman" : "dark_lucian";
+      const allowEnderman = options?.allowEnderman !== false;
+      const total = 23 + (allowEnderman ? 4 : 0) + (available ? 1 : 0);
+      let roll = Math.random() * total;
+      if (roll < 10) return "zombie";
+      if ((roll -= 10) < 8) return "savage_archer";
+      if ((roll -= 8) < 5) return "spider";
+      if (allowEnderman) {
+        if ((roll -= 5) < 4) return "enderman";
+        return "dark_lucian";
+      }
+      return "dark_lucian";
     },
 
     lucianNightKey() {
@@ -306,6 +329,7 @@
     },
 
     spawnNaturalMonster(type, tx, ty) {
+      if (type === "enderman" && this.isOpenAirRainAt((tx + 0.5) * CONFIG.TILE_SIZE, (ty + 0.5) * CONFIG.TILE_SIZE)) return null;
       const night = this.lucianNightKey();
       if (type === "dark_lucian" && this.lucianSpawnNights?.has(night)) return null;
       const mob = this.spawnMob(type, tx, ty);
@@ -419,6 +443,14 @@
       // Once exposed, water is traversable during the fatal countdown. Normal
       // endermen still avoid it, but collision repair must not eject an arrival.
       const waterExposedEnderman = mob?.type === "enderman" && mob.waterDeathRemaining != null;
+      const hardcoreAquaticLand = Boolean(
+        this.isHardcore?.() &&
+        mob?.aquatic &&
+        (mob.aggro || mob.beached || (Number.isFinite(mob.x) && Number.isFinite(mob.y) && (
+          this.world.terrainAt(Math.floor(mob.x / CONFIG.TILE_SIZE), Math.floor(mob.y / CONFIG.TILE_SIZE)) !== TERRAIN.OCEAN ||
+          (this.world.waterDepthAt?.(Math.floor(mob.x / CONFIG.TILE_SIZE), Math.floor(mob.y / CONFIG.TILE_SIZE)) ?? 2) !== 2
+        )))
+      );
       const halfWidth = 5;
       const minTileX = Math.floor((x - halfWidth) / CONFIG.TILE_SIZE);
       const maxTileX = Math.floor((x + halfWidth) / CONFIG.TILE_SIZE);
@@ -433,7 +465,7 @@
           if (mob?.type === "enderman" && water && !waterExposedEnderman) return false;
           const depth = water ? (this.world.waterDepthAt?.(tx, ty) ?? 2) : 0;
           if (mob?.aquatic
-            ? !mob.portalLandEscape && (depth !== 2 || this.hasWaterSupport(tx, ty))
+            ? !mob.portalLandEscape && !hardcoreAquaticLand && (depth !== 2 || this.hasWaterSupport(tx, ty))
             : depth === 2 && !this.hasWaterSupport(tx, ty) && !mob?.deepWaterEscape && !waterExposedEnderman) return false;
         }
       }
@@ -444,7 +476,7 @@
     // diagonal is blocked. Always routes through the collision system.
     moveMob(mob, dx, dy, dt) {
       dt *= this.weatherSpeed(mob);
-      if (mob.portalFrozen || mob.beached) return false;
+      if (mob.portalFrozen || (mob.beached && !this.isHardcore?.())) return false;
       const length = Math.hypot(dx, dy) || 1;
       const stepX = (dx / length) * mob.speed * dt;
       const stepY = (dy / length) * mob.speed * dt;
@@ -520,14 +552,17 @@
       const tx = Math.floor(mob.x / CONFIG.TILE_SIZE), ty = Math.floor(mob.y / CONFIG.TILE_SIZE);
       const water = this.world.terrainAt(tx, ty) === TERRAIN.OCEAN;
       if (mob.type === "enderman") {
+        const rain = this.isOpenAirRainAt(mob.x, mob.y);
+        if (water && mob.waterDeathSource !== "water") mob.waterDeathSource = "water";
         if (mob.waterDeathRemaining != null) {
           mob.waterDeathRemaining = Math.max(0, mob.waterDeathRemaining - dt);
-          if (mob.waterDeathRemaining <= 1e-9) this.beginMobDeath(mob, "water");
+          if (mob.waterDeathRemaining <= 1e-9) this.beginMobDeath(mob, mob.waterDeathSource || "water");
           return;
         }
-        if (water) {
+        if (water || rain) {
           mob.health = 1;
           mob.waterDeathRemaining = 1.5;
+          mob.waterDeathSource = water ? "water" : "rain";
           return;
         }
       }
@@ -536,7 +571,9 @@
       if (mob.aquatic) {
         mob.beached = !water;
         if (mob.beached) {
-          mob.moving = false; mob.aggro = false;
+          if (!this.isHardcore?.()) {
+            mob.moving = false; mob.aggro = false;
+          }
           mob.health = Math.max(0, mob.health - dt * 10 * this.mobDamageMultiplier(mob));
           if (mob.health <= 0) this.beginMobDeath(mob, "stranding");
         }
@@ -682,15 +719,19 @@
         mob.blinkRetry = Math.max(0, (mob.blinkRetry || 0) - dt);
         mob.blinkFlash = Math.max(0, (mob.blinkFlash || 0) - dt);
         this.updateMobOxygen(mob, dt);
-        if (mob.dying || mob.portalFrozen || mob.beached) continue;
+        if (mob.dying || mob.portalFrozen || (mob.beached && !this.isHardcore?.())) continue;
         const inView = this.isMobInView(mob);
 
         if (mob.aquatic) {
-          mob.aggro = mob.type === "shark" && mob.provoked && inView && this.canMonsterAggro(mob);
+          const hardcore = Boolean(this.isHardcore?.());
+          mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob) && (hardcore || (mob.type === "shark" && mob.provoked));
           if (mob.aggro) {
             if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
-            else if (now >= mob.attackAt) { mob.attackAt = now + 1000; this.damagePlayer(25, mob); }
-          } else if (now < mob.fleeUntil) this.moveMob(mob, -dx, -dy, dt);
+            else if (now >= mob.attackAt) {
+              mob.attackAt = now + 1000;
+              this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 5, mob);
+            }
+          } else if (!hardcore && now < mob.fleeUntil) this.moveMob(mob, -dx, -dy, dt);
           else this.wanderMob(mob, now, dt);
         } else if (mob.monster) {
           if (mob.type === "enderman" && !mob.provoked && this.endermanHovered(mob, gaze)) mob.provoked = true;
@@ -732,6 +773,17 @@
             if (mob.culling) this.updateCulling(mob, dt);
             if (mob.firstNightHunter && this.canMonsterAggro(mob) && !mob.culling && mob.cullingCooldown <= 0) this.moveMob(mob, dx, dy, dt);
             else if (mob.type !== "dark_lucian") this.wanderMob(mob, now, dt);
+          }
+        } else if (this.isHardcore?.()) {
+          mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob);
+          if (mob.aggro) {
+            if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
+            else if (now >= mob.attackAt) {
+              mob.attackAt = now + 1000;
+              this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 5, mob);
+            }
+          } else {
+            this.wanderMob(mob, now, dt);
           }
         } else {
           if (now < mob.fleeUntil) {
@@ -842,7 +894,7 @@
       const definition = MOB_TYPES[mob.type];
       const tx = Math.floor(mob.x / CONFIG.TILE_SIZE);
       const ty = Math.floor(mob.y / CONFIG.TILE_SIZE);
-      if (definition && mob.deathSource !== "sun") {
+      if (definition && mob.deathSource !== "sun" && mob.deathSource !== "rain") {
         const copies = mob.deathSource === "smite" ? 2 : 1;
         for (let copy = 0; copy < copies; copy++) {
           for (const [itemId, count] of definition.drops) {
@@ -871,7 +923,8 @@
       else if (mob.type === "enderman") {
         // Friendly fire can hurt this mob, but only the player provokes it.
         if (source === "player" || source === "smite") this.provokeEnderman(mob);
-      } else if (mob.monster) {
+      } else if (mob.monster || this.isHardcore?.()) {
+        mob.provoked = true;
         mob.aggro = this.canMonsterAggro(mob);
       } else {
         const dx = mob.x - this.player.x;

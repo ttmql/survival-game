@@ -266,6 +266,7 @@
         if (mob.type === "enderman") {
           mob.health = 1;
           mob.waterDeathRemaining ??= 1.5;
+          mob.waterDeathSource = "water";
         } else this.damageMob(mob, 10);
       }
       this.waterJet = { x, y, endX: x + dx * length, endY: y + dy * length, life: 0.32 };

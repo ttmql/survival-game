@@ -231,8 +231,11 @@ try {
   await delay(220);
   const afterPause = await evaluate("({ paused: wildsGame.paused, time: wildsGame.clock.time, elapsed: wildsGame.elapsed })");
   await pressKey("Space", " ");
-  await delay(220);
-  const resumed = await evaluate("({ paused: wildsGame.paused, elapsed: wildsGame.elapsed })");
+  let resumed = await evaluate("({ paused: wildsGame.paused, elapsed: wildsGame.elapsed })");
+  for (let i = 0; i < 15 && (resumed.paused || resumed.elapsed <= frozen.elapsed); i += 1) {
+    await delay(80);
+    resumed = await evaluate("({ paused: wildsGame.paused, elapsed: wildsGame.elapsed })");
+  }
   check("space pauses and freezes simulation then resumes", frozen.paused && afterPause.time === frozen.time && afterPause.elapsed === frozen.elapsed && !resumed.paused && resumed.elapsed > frozen.elapsed, JSON.stringify({ frozen, afterPause, resumed }));
 
   // 4. 背包开关、挖掘邻格草地、拾取与详情浮层
@@ -267,16 +270,29 @@ try {
   })`);
   check("mining adjacent grass marks dug tile, drops dirt and consumes 1 shovel durability", mined.dug && mined.terrain === 1 && mined.drops.some((d) => d.itemId === "dirt") && mined.durability === mined.maxDurability - 1, JSON.stringify(mined));
 
+  await evaluate(`wildsGame.player.x = (${digTile.tx + 3} + 0.5) * 20; wildsGame.player.y = (${digTile.ty} + 0.5) * 20; wildsGame.lastPlayerSafe = { x: wildsGame.player.x, y: wildsGame.player.y }; true`);
+  for (let i = 0; i < 12; i += 1) {
+    if (await evaluate("wildsGame.drops.some((d) => d.itemId === 'dirt' && d.armed)")) break;
+    await delay(60);
+  }
   await evaluate(`wildsGame.player.x = (${digTile.tx} + 0.5) * 20; wildsGame.player.y = (${digTile.ty} + 0.5) * 20; wildsGame.lastPlayerSafe = { x: wildsGame.player.x, y: wildsGame.player.y }; true`);
-  await delay(180);
-  const picked = await evaluate(STATE_EXPRESSION);
-  const dirtIdx = picked.equipment.findIndex((s) => s?.itemId === "dirt");
+  let picked = await evaluate(STATE_EXPRESSION);
+  let dirtIdx = picked.equipment.findIndex((s) => s?.itemId === "dirt");
+  for (let i = 0; i < 15 && dirtIdx < 0; i += 1) {
+    await delay(80);
+    picked = await evaluate(STATE_EXPRESSION);
+    dirtIdx = picked.equipment.findIndex((s) => s?.itemId === "dirt");
+  }
   check("walking over drop collects dirt into equipment bar", dirtIdx >= 0, JSON.stringify(picked.equipment));
 
-  await evaluate(`wildsGame.selectedSlot = null; wildsGame.syncHeldStats(); document.querySelectorAll('#hotbar .inv-slot')[${dirtIdx}].click(); true`);
-  await delay(80);
-  const detailState = await evaluate(STATE_EXPRESSION);
-  check("clicking equipment item reveals item details", !detailState.detailHidden && detailState.detailName === "土块" && detailState.detailType === "材料" && detailState.detailDescription.includes("土块"));
+  if (dirtIdx >= 0) {
+    await evaluate(`wildsGame.selectedSlot = null; wildsGame.syncHeldStats(); document.querySelectorAll('#hotbar .inv-slot')[${dirtIdx}].click(); true`);
+    await delay(80);
+    const detailState = await evaluate(STATE_EXPRESSION);
+    check("clicking equipment item reveals item details", !detailState.detailHidden && detailState.detailName === "土块" && detailState.detailType === "材料" && detailState.detailDescription.includes("土块"));
+  } else {
+    check("clicking equipment item reveals item details", false, "dirt not collected");
+  }
 
   // 5. 工具台合成、三档耐久颜色、石碑、复活石碑、世界大地图、睡眠与复活
   const benchTile = await findPlaceTile();
@@ -384,7 +400,7 @@ try {
   await clickTile(bedTile.tx, bedTile.ty);
   const sleeping = await evaluate("wildsGame.sleeping");
   let woke = await evaluate("({ sleeping: wildsGame.sleeping, day: wildsGame.clock.day, hours: wildsGame.clock.hours, remain: wildsGame.sleepRemainingMs })");
-  for (let i = 0; i < 40 && woke.sleeping; i += 1) {
+  for (let i = 0; i < 80 && woke.sleeping; i += 1) {
     await delay(150);
     woke = await evaluate("({ sleeping: wildsGame.sleeping, day: wildsGame.clock.day, hours: wildsGame.clock.hours, remain: wildsGame.sleepRemainingMs })");
   }
@@ -397,8 +413,11 @@ try {
     g.player.health = 0;
     return true;
   })()`);
-  await delay(250);
-  const dead = await evaluate(STATE_EXPRESSION);
+  let dead = await evaluate(STATE_EXPRESSION);
+  for (let i = 0; i < 15 && dead.deathHidden; i += 1) {
+    await delay(100);
+    dead = await evaluate(STATE_EXPRESSION);
+  }
   await clickSelector("#respawnButton");
   await delay(180);
   const revived = await evaluate(STATE_EXPRESSION);

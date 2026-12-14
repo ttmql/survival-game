@@ -241,6 +241,117 @@ for(const [weather,speed] of [["clear",1],["rain",.7],["storm",.5]]) {
 }
 console.log("Surface weather, movement factors, crops and daytime monsters passed");
 
+{
+  const e=Object.assign(Object.create(Game.prototype),{
+    inventory:new W.Inventory(),
+    gameMode:"survival",
+    world:{depth:0,featureAt:()=>F.NONE,terrainAt:()=>T.GRASS,isDug:()=>false},
+    player:{tileX:-2,tileY:5,x:-30,y:110},
+    placedObjects:new Map(),
+    placedObjectTiles:new Map(),
+    placedObjectSequence:0,
+    mobs:[],
+    drops:[],
+    dropSequence:0,
+    mobSequence:0,
+    mobSpawnTimer:0,
+    animalTarget:0,
+    monsterTarget:6,
+    firstNightLucianSpawned:true,
+    clock:new W.GameClock(),
+    showToast(){},
+    isCreative:()=>false,
+    isMobInView:()=>false,
+    isPositionLitBySource:()=>false,
+    isWithinMobRange:()=>true,
+    hasWaterSupport:()=>false,
+  });
+  e.clock.setTimeOfDay(22);
+
+  for (const w of ["rain", "storm"]) {
+    e.weatherAt=()=>w;
+    assert.equal(e.isOpenAirRainAt(210, 10), true);
+    assert.equal(e.spawnNaturalMonster("enderman", 10, 0), null);
+    for (let i=0; i<30; i++) {
+      ctx.Math.random=()=> (i+0.5)/30;
+      assert.notEqual(e.rollMonsterType({allowEnderman:false}), "enderman");
+    }
+    e.mobs=[];
+    e.findMobSpawnTile=()=>({tx:10,ty:0});
+    for (let i=0; i<20; i++) {
+      ctx.Math.random=()=> ((i*0.97)%1);
+      e.mobSpawnTimer=0;
+      e.updateSpawner(1);
+    }
+    assert.equal(e.mobs.some(m=>m.type==="enderman"), false);
+  }
+  ctx.Math.random=Math.random;
+
+  e.weatherAt=()=>"clear";
+  assert.equal(e.isOpenAirRainAt(210, 10), false);
+  assert.ok(e.spawnNaturalMonster("enderman", 10, 0));
+
+  e.weatherAt=()=>"rain";
+  e.world.depth=1;
+  assert.equal(e.isOpenAirRainAt(210, 10), false);
+  assert.ok(e.spawnNaturalMonster("enderman", 10, 0));
+  e.world.depth=0;
+
+  for (let y=0; y<=4; y++) for (let x=0; x<=4; x++) {
+    if (x===0 || y===0 || x===4 || y===4) {
+      e.addPlacedObject(x===2 && y===4 ? ITEMS.wood_door : ITEMS.wall, x, y, [{tx:x,ty:y}]);
+    } else {
+      e.addPlacedObject(ITEMS.wood_floor, x, y, [{tx:x,ty:y}]);
+      e.addPlacedObject(ITEMS.roof, x, y, [{tx:x,ty:y}]);
+    }
+  }
+  for (const w of ["rain", "storm"]) {
+    e.weatherAt=()=>w;
+    assert.equal(e.isOpenAirRainAt(50, 50), false);
+    const sheltered=e.spawnNaturalMonster("enderman", 2, 2);
+    assert.ok(sheltered);
+    e.updateMobOxygen(sheltered, 3);
+    assert.equal(sheltered.health, sheltered.maxHealth);
+    assert.equal(sheltered.waterDeathRemaining, null);
+    assert.equal(sheltered.dying, false);
+  }
+
+  e.player.tileX=2; e.player.tileY=5; e.player.x=50; e.player.y=110;
+  assert.equal(e.openPlacedObject(2, 4), true);
+  e.weatherAt=()=>"rain";
+  const exposed=e.mobs.find(m=>m.type==="enderman" && Math.floor(m.x/20)===2 && Math.floor(m.y/20)===2);
+  e.updateMobOxygen(exposed, 0);
+  assert.equal(exposed.health, 1);
+  assert.equal(exposed.waterDeathRemaining, 1.5);
+  assert.equal(exposed.dying, false);
+  e.updateMobOxygen(exposed, 1.5);
+  assert.equal(exposed.dying, true);
+  assert.equal(exposed.deathSource, "rain");
+  e.drops=[];
+  e.finishMobDeath(exposed);
+  assert.equal(e.drops.length, 0);
+
+  e.weatherAt=()=>"storm";
+  const stormed=e.spawnMob("enderman", 12, 0);
+  e.updateMobOxygen(stormed, 0);
+  assert.equal(stormed.health, 1);
+  assert.equal(stormed.waterDeathRemaining, 1.5);
+  e.updateMobOxygen(stormed, 1.5);
+  assert.equal(stormed.dying, true);
+  assert.equal(stormed.deathSource, "rain");
+  e.finishMobDeath(stormed);
+  assert.equal(e.drops.length, 0);
+
+  const playerKilled=e.spawnMob("enderman", 14, 0);
+  e.updateMobOxygen(playerKilled, 0);
+  e.damageMob(playerKilled, 10, "player");
+  assert.equal(playerKilled.dying, true);
+  assert.equal(playerKilled.deathSource, "player");
+  e.finishMobDeath(playerKilled);
+  assert.equal(e.drops.some(d=>d.itemId==="enderman_portal_fragment"), true);
+  console.log("Enderman rain/storm open-air spawn block and shelter checks passed");
+}
+
 for(const [metal,life,damage] of [["iron",240,30],["gold",60,60],["platinum",480,40],["diamond",720,40]]) {
   const id=metal+"_sword";
   assert.equal(ITEMS[id].maxDurability,life);

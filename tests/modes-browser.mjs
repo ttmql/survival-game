@@ -20,7 +20,7 @@ try{
  for(let i=0;i<100;i++){if(await evaluate('!!globalThis.wildsGame'))break;await delay(100);}
  await shot('mode-start');await click('input[name="gameMode"][value="creative"]');
  await evaluate('document.getElementById("seedInput").value="123456"');await click('#startGameBtn');
- const initial=await evaluate(`(()=>{const g=wildsGame;g.updateSpawner=()=>{};g.spawnFirstNightLucian=()=>false;return{creative:g.isCreative(),seed:g.seedText,empty:g.inventory.equipment.every(s=>s===null),backpack:g.inventory.backpack.every(s=>s===null),fixtures:g.placedObjects.size,debug:!!g.world.isDebugMap,vitals:document.getElementById('vitalsPanel').hidden};})()`);
+ const initial=await evaluate(`(()=>{const g=wildsGame;g.weatherSeed=undefined;g.updateSpawner=()=>{};g.spawnFirstNightLucian=()=>false;return{creative:g.isCreative(),seed:g.seedText,empty:g.inventory.equipment.every(s=>s===null),backpack:g.inventory.backpack.every(s=>s===null),fixtures:g.placedObjects.size,debug:!!g.world.isDebugMap,vitals:document.getElementById('vitalsPanel').hidden};})()`);
  assert.deepEqual(initial,{creative:true,seed:'123456',empty:true,backpack:true,fixtures:0,debug:false,vitals:true});
  await evaluate(`(() => {
   const g = wildsGame, update = g.audio.update;
@@ -114,7 +114,7 @@ try{
  await evaluate('wildsGame.player.takeDamage(100);wildsGame.die()');
  assert(await evaluate('wildsGame.isDead && wildsGame.mapOverlay.hidden && !wildsGame.activeGamePanel()'));
  await click('#returnCreativeAfterDeath');assert(await evaluate('!wildsGame.isDead && wildsGame.isCreative()'));await shot('creative-game');
- const melee=await evaluate(`(()=>{const g=wildsGame;g.clock.setTimeOfDay(22);g.player.x=10;g.player.y=10;g.lastPlayerSafe={x:10,y:10};g.mobs=[];
+ const melee=await evaluate(`(()=>{const g=wildsGame;g.weatherSeed=undefined;g.clock.setTimeOfDay(22);g.player.x=10;g.player.y=10;g.lastPlayerSafe={x:10,y:10};g.mobs=[];
    g.inventory.equipment.fill(null);g.selectedSlot={area:'equipment',index:0};g.syncHeldStats();g.renderInventory();g.nextAttackAt=0;
    g.testEnderman=g.spawnMob('enderman',2,0);g.testEnderman.speed=0;
    const r=g.canvas.getBoundingClientRect(),s=Math.max(r.width/480,r.height/300);
@@ -142,5 +142,82 @@ try{
  assert.deepEqual(await evaluate('({mode:wildsGame.gameMode,first:wildsGame.inventory.equipment[0],second:wildsGame.inventory.equipment[1].itemId,backpack:wildsGame.inventory.backpack.some(Boolean),toggle:document.getElementById("switchGameMode").hidden})'),{mode:'survival',first:null,second:'creation_scroll',backpack:false,toggle:true});
  await key('Space',' ');await click('#exitGameFromPause');await click('#cancelExitGame');assert(await evaluate('wildsGame.paused'));
  await click('#exitGameFromPause');await click('#confirmExitGame');assert(!await evaluate('wildsGame.started'));
- assert.deepEqual(errors,[]);console.log('Mode browser checks passed: start modes, seed, catalogue/hotbar, flight, simulation, death recovery, exit cancellation and clean restart.');
+ await click('input[name="gameMode"][value="hardcore"]');
+ await evaluate('document.getElementById("seedInput").value="123456"');
+ await click('#startGameBtn');
+ await delay(200);
+ const hcStart = await evaluate(`(() => {
+   const g = wildsGame;
+   return {
+     mode: g.gameMode,
+     weather: g.weatherAt(),
+     dayText: document.getElementById("dayCount").textContent,
+     toggleHidden: document.getElementById("switchGameMode").hidden,
+     hasHardcoreBody: document.body.classList.contains("hardcore-mode"),
+   };
+ })()`);
+ assert.deepEqual(hcStart, { mode: 'hardcore', weather: 'storm', dayText: '第 1 天 · 雷雨', toggleHidden: true, hasHardcoreBody: true });
+
+ const hcCombat = await evaluate(`(() => {
+   const g = wildsGame;
+   g.updateSpawner = () => {};
+   g.spawnFirstNightLucian = () => false;
+   g.mobs = [];
+   g.world = { ...g.world, terrainAt: (tx) => tx <= 1 ? Wilds.TERRAIN.GRASS : Wilds.TERRAIN.OCEAN, waterDepthAt: (tx) => tx <= 1 ? 0 : tx === 2 ? 1 : 2, featureAt: () => Wilds.FEATURE.NONE };
+   g.player.world = g.world;
+   g.player.x = 10; g.player.y = 10;
+   g.lastPlayerSafe = { x: 10, y: 10 };
+   g.clock.setTimeOfDay(12);
+   g.combatMusicUntil = 0;
+
+   const sheep = g.spawnMob("sheep", 1, 0);
+   sheep.x = 12; sheep.y = 10; sheep.attackAt = 0;
+   g.updateMobs(0.05, performance.now());
+   g.updateAudio(performance.now());
+   const afterSheep = { health: g.player.health, sheepAggro: sheep.aggro, scene: g.audio.scene };
+
+   const fish = g.spawnMob("small_fish", 3, 0);
+   for (let i = 0; i < 60; i++) g.updateMobs(0.05, performance.now() + 2000 + i * 50);
+   const afterFish = { fishAggro: fish.aggro, fishLanded: fish.beached, fishHealth: fish.health, fishMax: fish.maxHealth, playerHealth: g.player.health };
+
+   g.addPlacedObject(Wilds.ITEMS.respawn_stele, 0, 1, [{ tx: 0, ty: 1 }]);
+   g.activateRespawnStele(g.placedObjectAt(0, 1));
+   g.player.health = 0;
+   g.die();
+   const deathState = {
+     isDead: g.isDead,
+     respawnHidden: g.respawnButton.hidden,
+     noRespawnHidden: g.deathNoRespawn.hidden,
+     newGameHidden: g.deathNewGameBtn.hidden,
+     noRespawnText: g.deathNoRespawn.textContent,
+   };
+
+   const cave = Wilds.Caves.generate(7, 1, false, { hardcore: true });
+   const seen = new Set(["0,0"]), q = [[0, 0]];
+   let floor = 0, lava = 0;
+   for (const [x, y] of q) {
+     const t = cave.terrainAt(x, y);
+     if (t === Wilds.TERRAIN.BEDROCK) continue;
+     floor++;
+     if (t === Wilds.TERRAIN.LAVA) lava++;
+     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+       const k = (x + dx) + "," + (y + dy);
+       if (!seen.has(k)) { seen.add(k); q.push([x + dx, y + dy]); }
+     }
+   }
+   return { afterSheep, afterFish, deathState, caveRatio: lava / floor };
+ })()`);
+ assert.deepEqual(hcCombat.afterSheep, { health: 95, sheepAggro: true, scene: "combat" });
+ assert.equal(hcCombat.afterFish.fishAggro, true);
+ assert.equal(hcCombat.afterFish.fishLanded, true);
+ assert.ok(hcCombat.afterFish.fishHealth < hcCombat.afterFish.fishMax);
+ assert.ok(hcCombat.afterFish.playerHealth <= 90);
+ assert.equal(hcCombat.deathState.isDead, true);
+ assert.equal(hcCombat.deathState.respawnHidden, true);
+ assert.equal(hcCombat.deathState.noRespawnHidden, false);
+ assert.equal(hcCombat.deathState.newGameHidden, false);
+ assert.ok(hcCombat.deathState.noRespawnText.includes("极限生存"));
+ assert.ok(Math.abs(hcCombat.caveRatio - 0.7) <= 0.02, `caveRatio=${hcCombat.caveRatio}`);
+
+ assert.deepEqual(errors,[]);console.log('Mode browser checks passed: start modes, hardcore rules, seed, catalogue/hotbar, flight, simulation, death recovery, exit cancellation and clean restart.');
 }finally{close();}

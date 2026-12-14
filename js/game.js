@@ -555,13 +555,17 @@
       this.renderInventory();
       this.lastDeath = { tx, ty };
       this.caves?.recordDeath(this.lastDeath);
-      this.respawn = this.caves ? this.caves.respawn() : this.nearestRespawnStele(this.player.x, this.player.y);
-      const canRespawn = Boolean(this.respawn);
+      const hardcore = this.isHardcore();
+      this.respawn = hardcore ? null : (this.caves ? this.caves.respawn() : this.nearestRespawnStele(this.player.x, this.player.y));
+      const canRespawn = !hardcore && Boolean(this.respawn);
       this.deathHint.hidden = !canRespawn;
       const destination = this.respawn?.node;
       this.deathHint.textContent = destination
         ? "将在" + (destination.depth ? destination.depth + "级矿洞" : "地表") + "的复活点重新醒来。"
         : "将在最近的复活点重新醒来。";
+      if (this.deathNoRespawn) {
+        this.deathNoRespawn.textContent = hardcore ? "极限生存 · 游戏结束" : "没有复活点 · 游戏结束";
+      }
       this.respawnButton.hidden = !canRespawn;
       this.deathNoRespawn.hidden = canRespawn;
       this.deathNewGameBtn.hidden = canRespawn;
@@ -599,6 +603,7 @@
       this.deathOverlay.hidden = true;
       this.deathHint.hidden = false;
       this.respawnButton.hidden = false;
+      if (this.deathNoRespawn) this.deathNoRespawn.textContent = "没有复活点 · 游戏结束";
       this.deathNoRespawn.hidden = true;
       this.deathNewGameBtn.hidden = true;
       this.bagButton.disabled = Boolean(this.activeGamePanel());
@@ -636,7 +641,7 @@
     }
 
     respawnPlayer() {
-      if (!this.isDead || !this.respawn) return;
+      if (!this.isDead || !this.respawn || this.isHardcore()) return;
       const point = this.respawn;
       if (point.node) this.caves.activate(point.node);
       const spot = this.findRespawnPosition(point.tx, point.ty);
@@ -864,7 +869,8 @@
       if (this.started) return;
 
       const rawSeed = this.seedInput.value;
-      this.sessionMode = document.querySelector('input[name="gameMode"]:checked')?.value === "creative" ? "creative" : "survival";
+      const selectedMode = document.querySelector('input[name="gameMode"]:checked')?.value;
+      this.sessionMode = selectedMode === "creative" ? "creative" : selectedMode === "hardcore" ? "hardcore" : "survival";
       this.gameMode = this.sessionMode;
       this.inventory = new Wilds.Inventory();
       this.inventory.creative = this.isCreative();
@@ -888,6 +894,8 @@
 
     isCreative() { return this.gameMode === "creative"; }
 
+    isHardcore() { return this.gameMode === "hardcore"; }
+
     toggleSimulationMode() {
       if (this.sessionMode !== "creative" || this.paused || this.sleeping || this.player?.revival) return;
       if (this.isDead) {
@@ -902,7 +910,7 @@
 
     setGameMode(mode) {
       const creative = mode === "creative";
-      this.gameMode = creative ? "creative" : "survival";
+      this.gameMode = creative ? "creative" : mode === "hardcore" ? "hardcore" : "survival";
       this.inventory.creative = creative;
       this.player.creative = creative;
       this.player.fastTravel = false;
@@ -928,6 +936,7 @@
     updateModeUI() {
       const creative = this.isCreative();
       document.body.classList.toggle("creative-mode", creative);
+      document.body.classList.toggle("hardcore-mode", this.isHardcore());
       if (this.vitalsPanel) this.vitalsPanel.hidden = creative;
       if (this.creativeCatalogue) this.creativeCatalogue.hidden = !creative;
       if (this.backpackGrid) this.backpackGrid.hidden = creative;
@@ -996,6 +1005,7 @@
       this.selectedSlot = { area: "equipment", index: 0 };
       this.swapSelection = null;
       this.creativePick = null;
+      this.sessionMode = "survival";
       this.gameMode = "survival";
       this.lastFrameTime = 0;
       this.elapsed = 0;
@@ -1004,7 +1014,7 @@
       this.audio?.pause?.();
       this.audio?.ctx?.close()?.catch?.(() => {});
       this.audio = new Wilds.AudioDirector();
-      document.body.classList.remove("game-mode", "creative-mode");
+      document.body.classList.remove("game-mode", "creative-mode", "hardcore-mode");
       document.body.classList.add("start-mode");
       this.startScreen.hidden = false;
       this.hintHidden = false;
@@ -1014,7 +1024,9 @@
     }
 
     weatherAt(day = this.clock?.day) {
-      if (this.world?.depth || this.weatherSeed == null) return "clear";
+      if (this.world?.depth) return "clear";
+      if (this.isHardcore?.()) return "storm";
+      if (this.weatherSeed == null) return "clear";
       if (day === 1 && this.seedText === "12345678") return "rain";
       const roll = Wilds.World.hash2(day, 0, this.weatherSeed) * 15;
       return roll < 10 ? "clear" : roll < 13 ? "rain" : "storm";
@@ -1038,7 +1050,7 @@
       this.audio.field?.update(this);
       const monsterVisible =
         !this.isDead &&
-        this.mobs.some((mob) => mob.monster && !mob.dying && mob.aggro);
+        this.mobs.some((mob) => (mob.monster || this.isHardcore?.()) && !mob.dying && mob.aggro);
       if (monsterVisible) {
         this.combatMusicUntil = now + 4000;
       }

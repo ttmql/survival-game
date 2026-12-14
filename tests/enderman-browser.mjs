@@ -20,7 +20,7 @@ try {
   await send("Page.enable"); await send("Runtime.enable"); await send("Page.navigate", { url });
   for (let i=0;i<100;i++) { if (await evaluate("!!globalThis.wildsGame")) break; await delay(100); }
   await evaluate(`(()=>{
-    const g=wildsGame;g.beginGameFromStart();g.updateSpawner=()=>{};g.spawnFirstNightLucian=()=>false;g.updateSurvival=()=>{};
+    const g=wildsGame;g.beginGameFromStart();g.weatherSeed=undefined;g.updateSpawner=()=>{};g.spawnFirstNightLucian=()=>false;g.updateSurvival=()=>{};
     g.mobs=[];g.placedObjects.clear();g.placedObjectTiles.clear();g.invalidateRooms();g.farm.clear();
     g.world.terrainAt=()=>Wilds.TERRAIN.GRASS;g.world.featureAt=()=>Wilds.FEATURE.NONE;
     g.world.waterDepthAt=()=>0;g.world.isDug=()=>false;
@@ -115,6 +115,24 @@ try {
     return {health:mob.health,max:mob.maxHealth,mining:g.mining,floor:g.placedObjects.has(floor.storageKey)};
   })()`);
   assert(floorAttack.health<floorAttack.max);assert.equal(floorAttack.mining,null);assert(floorAttack.floor);
+  const weatherRain=await evaluate(`(()=>{
+    const g=wildsGame;g.mobs=[];g.drops=[];g.placedObjects.clear();g.placedObjectTiles.clear();g.invalidateRooms();
+    g.weatherAt=()=>"rain";
+    const rainSpawn=g.spawnNaturalMonster("enderman",5,0);
+    const rainMob=g.spawnMob("enderman",3,0);
+    g.updateMobOxygen(rainMob,0);
+    const startHealth=rainMob.health,startRem=rainMob.waterDeathRemaining;
+    g.updateMobOxygen(rainMob,1.5);
+    const rainDying=rainMob.dying,rainSource=rainMob.deathSource;
+    g.weatherAt=()=>"storm";
+    const stormSpawn=g.spawnNaturalMonster("enderman",5,0);
+    const stormMob=g.spawnMob("enderman",4,0);
+    g.updateMobOxygen(stormMob,0);
+    const stormHealth=stormMob.health;
+    g.updateMobOxygen(stormMob,1.5);
+    return {rainSpawn,startHealth,startRem,rainDying,rainSource,stormSpawn,stormHealth,stormDying:stormMob.dying,stormSource:stormMob.deathSource};
+  })()`);
+  assert.deepEqual(weatherRain,{rainSpawn:null,startHealth:1,startRem:1.5,rainDying:true,rainSource:"rain",stormSpawn:null,stormHealth:1,stormDying:true,stormSource:"rain"});
   await delay(100); assert.deepEqual(errors,[]);
   console.log("Enderman browser checks passed: gaze, blink across walls, nearest landing beyond blockers, water avoidance, sound and creature attack above flooring.");
 } finally { close(); }
