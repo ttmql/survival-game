@@ -28,6 +28,9 @@ export async function connectCdp(port, { retries = 60, retryMs = 200 } = {}) {
       const detail = message.params?.exceptionDetails;
       errors.push(detail?.exception?.description || detail?.text || "Runtime exception");
     }
+    if (message.method === "Runtime.consoleAPICalled" && message.params?.type === "error") {
+      errors.push((message.params.args || []).map(arg => arg.value ?? arg.description ?? "").join(" ") || "Console error");
+    }
     if (pending.has(message.id)) {
       const { resolve, reject } = pending.get(message.id);
       pending.delete(message.id);
