@@ -13,7 +13,7 @@
 (function () {
   "use strict";
 
-  const { CONFIG, TERRAIN, FEATURE } = Wilds;
+  const { CONFIG, TERRAIN, FEATURE, packTile } = Wilds;
   const CHUNK_SIZE = CONFIG.CHUNK_SIZE;
   const TARGET_OCEAN = 0.2;
   const TARGET_GRASS = 0.5;
@@ -199,8 +199,9 @@
       rockValues[i] = rockValueAt(x, y, seed);
     }
 
-    oceanValues.sort();
-    const oceanThreshold = oceanValues[Math.floor(count * TARGET_OCEAN)];
+    const sortedOcean = Float64Array.from(oceanValues);
+    sortedOcean.sort();
+    const oceanThreshold = sortedOcean[Math.floor(count * TARGET_OCEAN)];
 
     // Collect only land samples for the second cut-off.
     const landRockValues = new Float32Array(count);
@@ -223,20 +224,12 @@
     });
   }
 
-  function chunkKey(cx, cy) {
-    return cx + ":" + cy;
-  }
-
-  function tileKey(tx, ty) {
-    return tx + ":" + ty;
-  }
-
   function createWorld(rawSeed, layout = null) {
     const seed = rawSeed >>> 0;
     const thresholds = calibrate(seed);
     const cache = new Map();
     const removedFeatures = new Set();
-    const depthCache = new Map();
+    const depthChunks = new Map();
     const dugTiles = new Set();
     const stats = {
       generatedChunks: 0,
@@ -270,7 +263,7 @@
     }
 
     function getChunk(cx, cy) {
-      const key = chunkKey(cx, cy);
+      const key = packTile(cx, cy);
       const cached = cache.get(key);
 
       if (cached !== undefined) {
@@ -303,16 +296,29 @@
 
     // Water within two tiles of any shore is shallow; small pools can be all shallow.
     function waterDepthAt(tx, ty) {
-      tx = Math.floor(tx); ty = Math.floor(ty);
+      tx = Math.floor(tx);
+      ty = Math.floor(ty);
       if (terrainAt(tx, ty) !== TERRAIN.OCEAN) return 0;
-      const key = tileKey(tx, ty);
-      if (depthCache.has(key)) return depthCache.get(key);
+      const cx = Math.floor(tx / CHUNK_SIZE);
+      const cy = Math.floor(ty / CHUNK_SIZE);
+      const cKey = packTile(cx, cy);
+      const idx = (ty - cy * CHUNK_SIZE) * CHUNK_SIZE + (tx - cx * CHUNK_SIZE);
+      let chunk = depthChunks.get(cKey);
+      if (chunk !== undefined && chunk[idx] !== 0) return chunk[idx];
+
       let depth = 2;
       outer: for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
         if (terrainAt(tx + dx, ty + dy) !== TERRAIN.OCEAN) { depth = 1; break outer; }
       }
-      if (depthCache.size > 20000) depthCache.clear();
-      depthCache.set(key, depth); return depth;
+      if (!chunk) {
+        chunk = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+        depthChunks.set(cKey, chunk);
+        if (depthChunks.size > CONFIG.CACHE_LIMIT) {
+          depthChunks.delete(depthChunks.keys().next().value);
+        }
+      }
+      chunk[idx] = depth;
+      return depth;
     }
 
     /**
@@ -324,7 +330,7 @@
       const x = Math.floor(tx);
       const y = Math.floor(ty);
 
-      if (removedFeatures.has(tileKey(x, y)) || layout?.contains(x, y)) return FEATURE.NONE;
+      if (removedFeatures.has(packTile(x, y)) || layout?.contains(x, y)) return FEATURE.NONE;
       const terrain = terrainAt(x, y);
       if (terrain === TERRAIN.OCEAN) return waterDepthAt(x, y) === 2 && hash2(x, y, seed ^ 0x6a71c932) < 0.01 ? FEATURE.SILICA : FEATURE.NONE;
 
@@ -344,15 +350,15 @@
     }
 
     function removeFeatureAt(tx, ty) {
-      removedFeatures.add(tileKey(Math.floor(tx), Math.floor(ty)));
+      removedFeatures.add(packTile(Math.floor(tx), Math.floor(ty)));
     }
 
     function isDug(tx, ty) {
-      return dugTiles.has(tileKey(Math.floor(tx), Math.floor(ty)));
+      return dugTiles.has(packTile(Math.floor(tx), Math.floor(ty)));
     }
 
     function markDug(tx, ty) {
-      dugTiles.add(tileKey(Math.floor(tx), Math.floor(ty)));
+      dugTiles.add(packTile(Math.floor(tx), Math.floor(ty)));
     }
 
     function isGrassPatch(tx, ty) {

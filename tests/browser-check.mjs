@@ -352,6 +352,7 @@ async function main() {
 
   const target = await fetchTarget();
   const ws = await openSocket(target.webSocketDebuggerUrl);
+  try {
   const cdp = new CDP(ws);
 
   await cdp.send("Page.enable");
@@ -3018,9 +3019,11 @@ async function main() {
 
   check("no uncaught JavaScript errors", cdp.consoleErrors.length === 0, cdp.consoleErrors.join(" | "));
 
-  ws.close();
   console.log("\n  " + passed + " passed, " + failed + " failed\n");
   if (failed > 0) process.exitCode = 1;
+  } finally {
+    ws.close();
+  }
 }
 
 main().catch((error) => {

@@ -2408,14 +2408,17 @@ kbd {
 }
 
 .bar-rock {
+  width: 30%;
   background: linear-gradient(180deg, #9a9689, #79776d);
 }
 
 .bar-grass {
+  width: 50%;
   background: linear-gradient(180deg, #86a963, #688c4c);
 }
 
 .bar-ocean {
+  width: 20%;
   background: linear-gradient(180deg, #5da4aa, #407f88);
 }
 
@@ -3431,3 +3434,19 @@ kbd {
 }
 .volume-panel input { width: 100%; min-width: 0; accent-color: #a6ca7d; cursor: pointer; }
 .volume-panel output { text-align: right; font-variant-numeric: tabular-nums; color: #d7e6b8; }
+
+.food-restriction {
+  position: absolute;
+  left: 14px;
+  top: 210px;
+  z-index: 12;
+  padding: 8px;
+  border-radius: 6px;
+  color: #efd69a;
+  background: #18291ee6;
+  font-size: 12px;
+}
+
+.sort-backpack {
+  margin-right: 12px;
+}

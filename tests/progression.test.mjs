@@ -1,16 +1,11 @@
 // Integration checks exercise the real Game methods without starting the DOM UI.
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
+import { loadScripts } from "./load-game.mjs";
 
 const context = vm.createContext({ console, performance, Math: Object.create(Math), document: { readyState: "loading", addEventListener() {} } });
-for (const file of ["config", "buildings", "time", "inventory", "player", "audio", "renderer", "summoner", "game"]) {
-  let source = readFileSync(new URL(`../js/${file}.js`, import.meta.url), "utf8");
-  if (file === "renderer") continue;
-  if (file === "game") source = source.replace("  function boot() {", "  globalThis.TestGame = Game;\n  function boot() {");
-  vm.runInContext(source, context);
-}
-const { Wilds: W, TestGame: Game } = context;
+const W = loadScripts(context, ["config", "buildings", "time", "inventory", "player", "audio", "summoner", "game"]);
+const Game = W.Game;
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log(`  ok  ${name}`); }
 function game() {

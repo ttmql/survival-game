@@ -650,11 +650,24 @@
       if (!this.muted) this.field?.play(name, point);
     }
 
+    pause() {
+      if (this.timer) {
+        window.clearInterval(this.timer);
+        this.timer = null;
+      }
+      this.ctx?.suspend?.();
+    }
+
     resume() {
       if (!this.ctx) return;
       if (this.ctx.state === "suspended") {
         const resumed = this.ctx.resume();
         if (resumed && typeof resumed.catch === "function") resumed.catch(() => {});
+      }
+      if (this.started && !this.muted && !this.timer &&
+          typeof window !== "undefined" && typeof window.setInterval === "function") {
+        this.nextNoteTime = this.ctx.currentTime + 0.04;
+        this.timer = window.setInterval(() => this.tick(), 40);
       }
     }
 
@@ -665,14 +678,11 @@
       this.step = 0;
       if (!this.ctx || !this.musicGain) return;
       const now = this.ctx.currentTime;
-      const token = ++this.sceneToken;
+      this.sceneToken += 1;
       this.musicGain.gain.cancelScheduledValues(now);
       this.musicGain.gain.setTargetAtTime(0.0001, now, 0.035);
       this.nextNoteTime = now + 0.05;
-      window.setTimeout(() => {
-        if (token !== this.sceneToken || !this.musicGain) return;
-        this.musicGain.gain.setTargetAtTime(this.musicLevel, this.ctx.currentTime, 0.12);
-      }, 150);
+      this.musicGain.gain.setTargetAtTime(this.musicLevel, now + 0.15, 0.12);
     }
 
     updateWeather(weather) {

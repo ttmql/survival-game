@@ -41,7 +41,9 @@
     }
 
     remaining(item) {
-      return this.game.holyGunRemaining(item?.stack);
+      return this.game.skillCooldownRemaining
+        ? this.game.skillCooldownRemaining(item?.stack)
+        : this.game.holyGunRemaining(item?.stack);
     }
 
     select(id) {
@@ -58,7 +60,7 @@
       const tx = Math.floor(point.x / TILE), ty = Math.floor(point.y / TILE);
       const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
       const distance = Math.hypot(x - game.player.x, y - game.player.y);
-      const explored = !fromMap || game.explored.has(game.tileKey(tx, ty));
+      const explored = !fromMap || (game.explored?.hasTile ? game.explored.hasTile(tx, ty) : game.explored.has(game.tileKey(tx, ty)));
       return { x, y, valid: distance <= SPELLS.teleport.range * TILE && explored && game.player.canOccupy(x, y) };
     }
 
@@ -211,7 +213,8 @@
       const { game } = this;
       this.channel = null;
       if (channel.usesCooldown) {
-        game.setSkillCooldown(channel.itemId, success ? SPELLS.teleport.cooldown : 10);
+        if (game.startSkillCooldown) game.startSkillCooldown(channel.itemId, success ? SPELLS.teleport.cooldown : 10);
+        else game.setSkillCooldown(channel.itemId, success ? SPELLS.teleport.cooldown : 10);
       }
       if (success) {
         this.moveTo(channel.target.x, channel.target.y, true);

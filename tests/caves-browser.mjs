@@ -1,35 +1,15 @@
 import assert from "node:assert/strict";
-import {writeFile} from "node:fs/promises";
+import { connectCdp, delay } from "./cdp-helper.mjs";
 
 // Browser scenario uses the same local test session as the other gameplay checks.
-const port=process.argv[2],url=process.argv[3];
-const delay=ms=>new Promise(r=>setTimeout(r,ms));
-const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
-const ws=new WebSocket(tabs.find(t=>t.type==="page").webSocketDebuggerUrl);
-await new Promise(r=>ws.onopen=r);
-let id=0;
-const requests=new Map(),errors=[];
-ws.onmessage=e=>{
-  const m=JSON.parse(e.data);
-  if(m.method==="Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description);
-  requests.get(m.id)?.(m.result);
-  requests.delete(m.id);
-};
-function send(method,params={}) {
-  return new Promise(r=>{requests.set(++id,r);ws.send(JSON.stringify({id,method,params}));});
-}
-async function run(expression) {
-  const result=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});
-  if(result.exceptionDetails) throw Error(result.exceptionDetails.exception.description);
-  return result.result.value;
-}
+const port = process.argv[2], url = process.argv[3];
+const { errors, send, evaluate: run, screenshot: takeShot, close } = await connectCdp(port);
 async function preview(name) {
-  const clip=await run(`(()=>{
-    const box=document.getElementById("viewport").getBoundingClientRect();
-    return {x:box.left+box.width/2-250,y:box.top+box.height/2-170,width:500,height:340,scale:1};
+  const clip = await run(`(() => {
+    const box = document.getElementById("viewport").getBoundingClientRect();
+    return { x: box.left + box.width / 2 - 250, y: box.top + box.height / 2 - 170, width: 500, height: 340, scale: 1 };
   })()`);
-  const shot=await send("Page.captureScreenshot",{format:"png",clip});
-  await writeFile(new URL("../screenshots/"+name+".png",import.meta.url),Buffer.from(shot.data,"base64"));
+  await takeShot(name, { clip });
 }
 try {
   await send("Runtime.enable");
@@ -126,8 +106,7 @@ try {
     return {x:innerWidth/2-220,y:bar.bottom-260,width:440,height:272,scale:1};
   })()`);
   await delay(600);
-  const rewards=await send("Page.captureScreenshot",{format:"png",clip:rewardClip});
-  await writeFile(new URL("../screenshots/dungeon-rewards.png",import.meta.url),Buffer.from(rewards.data,"base64"));
+  await takeShot("dungeon-rewards", { clip: rewardClip });
   const dungeon=await run(`(()=>{
     const g=wildsGame;
     g.regenerate(false,"12345678");
@@ -238,4 +217,4 @@ try {
   console.log("Offline cave audio peaks",peaks);
   assert.ok(peaks.every(p=>p.peak>.01 && p.peak<1));
   console.log("Cave browser travel, rendering and respawn passed");
-} finally {ws.close();}
+} finally { close(); }

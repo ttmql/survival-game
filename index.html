@@ -8,7 +8,7 @@
   <meta name="description" content="一个由程序即时生成的无边界二维沙盒世界：岩石、草地与海洋。">
   <title>悠然求生 · Wild at Ease</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121e18'/%3E%3Crect x='6' y='6' width='9' height='9' rx='2' fill='%236f9e4e'/%3E%3Crect x='17' y='6' width='9' height='9' rx='2' fill='%2361a9af'/%3E%3Crect x='6' y='17' width='9' height='9' rx='2' fill='%2388877b'/%3E%3Crect x='17' y='17' width='9' height='9' rx='2' fill='%23d6b871'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=wild-at-ease">
+  <link rel="stylesheet" href="css/style.css?v=20261214">
 </head>
 <body class="start-mode">
   <div class="atmosphere" aria-hidden="true"></div>
@@ -101,7 +101,7 @@
             <div class="revival-caption"><span>复活甲</span><b id="revivalSeconds">3</b>秒后复活</div>
           </div>
 
-          <p id="foodRestriction" hidden style="position:absolute;left:14px;top:210px;color:#efd69a;background:#18291ee6;padding:8px;border-radius:6px;z-index:12;font-size:12px"></p>
+          <p id="foodRestriction" class="food-restriction" hidden></p>
           <aside class="minimap-panel" id="minimapPanel" aria-label="附近小地图">
             <div class="minimap-head">
               <span>附近</span>
@@ -207,7 +207,7 @@
             <section class="backpack-panel" role="dialog" aria-modal="true" aria-labelledby="backpackTitle">
               <div class="backpack-head">
                 <div>
-                  <button id="sortBackpack" class="exit-button" type="button" style="margin-right:12px">整理</button>
+                  <button id="sortBackpack" class="exit-button sort-backpack" type="button">整理</button>
                   <span class="panel-kicker">INVENTORY</span>
                   <h2 id="backpackTitle">背包</h2>
                 </div>
@@ -376,9 +376,9 @@
           </div>
 
           <div class="terrain-bar" aria-hidden="true">
-            <span class="bar-rock" style="width:30%"></span>
-            <span class="bar-grass" style="width:50%"></span>
-            <span class="bar-ocean" style="width:20%"></span>
+            <span class="bar-rock"></span>
+            <span class="bar-grass"></span>
+            <span class="bar-ocean"></span>
           </div>
 
           <ul class="legend">
@@ -563,18 +563,26 @@
   </noscript>
 
   <!-- 脚本加载顺序决定 Wilds 命名空间的累积顺序（先加载基础常量，后加载依赖它们的模块） -->
-  <script src="js/config.js" defer></script>
-  <script src="js/buildings.js" defer></script>
-  <script src="js/time.js" defer></script>
-  <script src="js/world.js" defer></script>
-  <script src="js/player.js" defer></script>
-  <script src="js/inventory.js" defer></script>
-  <script src="js/summoner.js" defer></script>
-  <script src="js/renderer.js" defer></script>
-  <script src="js/soundscape.js" defer></script>
-  <script src="js/audio.js" defer></script>
-  <script src="js/test-map.js" defer></script>
-  <script src="js/caves.js" defer></script>
-  <script src="js/game.js" defer></script>
+  <script src="js/config.js?v=20261214" defer></script>
+  <script src="js/buildings.js?v=20261214" defer></script>
+  <script src="js/time.js?v=20261214" defer></script>
+  <script src="js/world.js?v=20261214" defer></script>
+  <script src="js/player.js?v=20261214" defer></script>
+  <script src="js/inventory.js?v=20261214" defer></script>
+  <script src="js/summoner.js?v=20261214" defer></script>
+  <script src="js/renderer.js?v=20261214" defer></script>
+  <script src="js/renderer-world.js?v=20261214" defer></script>
+  <script src="js/renderer-entities.js?v=20261214" defer></script>
+  <script src="js/renderer-lighting.js?v=20261214" defer></script>
+  <script src="js/soundscape.js?v=20261214" defer></script>
+  <script src="js/audio.js?v=20261214" defer></script>
+  <script src="js/test-map.js?v=20261214" defer></script>
+  <script src="js/caves.js?v=20261214" defer></script>
+  <script src="js/game.js?v=20261214" defer></script>
+  <script src="js/game-farming.js?v=20261214" defer></script>
+  <script src="js/game-map.js?v=20261214" defer></script>
+  <script src="js/game-mobs.js?v=20261214" defer></script>
+  <script src="js/game-skills.js?v=20261214" defer></script>
+  <script src="js/game-ui.js?v=20261214" defer></script>
 </body>
 </html>

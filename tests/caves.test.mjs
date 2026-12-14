@@ -1,12 +1,10 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import {loadScripts} from "./load-game.mjs";
 const ctx=vm.createContext({console,Math,performance,document:{readyState:"loading",addEventListener(){}}});
-for(const name of ["config","world","buildings","time","player","inventory","caves","game"]) {
-  const src=readFileSync(new URL("../js/"+name+".js",import.meta.url),"utf8");
-  vm.runInContext(src.replace("  function boot() {","  globalThis.TestGame=Game; function boot() {"),ctx);
-}
-const {Wilds:W,TestGame:Game}=ctx;
+const W=loadScripts(ctx,["config","world","buildings","time","player","inventory","caves","game"]);
+const Game=W.Game;
 const {TERRAIN:T,FEATURE:F,ITEMS}=W;
 const neighbours=[[0,1],[0,-1],[1,0],[-1,0]];
 for(let depth=1;depth<=3;depth++) {

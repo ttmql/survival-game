@@ -1,27 +1,10 @@
 // Fixed-seed performance scenarios. Run with run-browser-test.ps1 -CheckScript performance-browser.mjs.
 // Set WILDS_PERF_SOAK_SECONDS to sample retained heap while alternating camera views.
 import assert from "node:assert/strict";
+import { connectCdp, delay } from "./cdp-helper.mjs";
 
 const port = Number(process.argv[2]), url = process.argv[3];
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-let targets;
-for (let i = 0; i < 50; i++) {
-  try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); break; } catch { await delay(200); }
-}
-const ws = new WebSocket(targets.find(t => t.type === "page").webSocketDebuggerUrl);
-await new Promise(resolve => ws.addEventListener("open", resolve, { once: true }));
-let seq = 0; const pending = new Map(), errors = [];
-ws.addEventListener("message", e => {
-  const m = JSON.parse(e.data);
-  if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text);
-  if (pending.has(m.id)) { const { resolve, reject } = pending.get(m.id); pending.delete(m.id); m.error ? reject(m.error) : resolve(m.result); }
-});
-function send(method, params = {}) { return new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); }); }
-async function evaluate(expression) {
-  const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
-  if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-  return result.result.value;
-}
+const { errors, send, evaluate, close } = await connectCdp(port, { retries: 50, retryMs: 200 });
 function summarize(samples) {
   const sorted = samples.slice().sort((a, b) => a - b);
   const percentile = fraction => Number(sorted[Math.ceil(sorted.length * fraction) - 1].toFixed(2));
@@ -218,4 +201,4 @@ try {
  for(let i=0;i<100;i++){if(await evaluate('!!globalThis.wildsGame && !wildsGame.started')){reloaded=true;break;}await delay(50);}
  assert(reloaded,'Local page must reload and return to the start screen');
  console.log(JSON.stringify({audio:audioResult,reloadMs:Date.now()-reloadStart}));assert.deepEqual(errors,[]);
-} finally {ws.close();}
+} finally { close(); }

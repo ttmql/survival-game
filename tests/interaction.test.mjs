@@ -1,13 +1,9 @@
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
+import { loadScripts } from "./load-game.mjs";
 const context = vm.createContext({ console, performance, Math: Object.create(Math), document: { readyState: "loading", addEventListener() {} } });
-for (const name of ["config", "buildings", "time", "inventory", "player", "game"]) {
-  let source = readFileSync(new URL(`../js/${name}.js`, import.meta.url), "utf8");
-  if (name === "game") source = source.replace("  function boot() {", "  globalThis.TestGame = Game;\n  function boot() {");
-  vm.runInContext(source, context);
-}
-const { Wilds: W, TestGame: Game } = context;
+const W = loadScripts(context, ["config", "buildings", "time", "inventory", "player", "game"]);
+const Game = W.Game;
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log(`  ok  ${name}`); }
 function game() {

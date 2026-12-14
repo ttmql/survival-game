@@ -134,6 +134,12 @@
     })));
   }
 
+  const TILE_COORD_BIAS = 0x2000000;
+  const TILE_COORD_SPAN = 0x4000000;
+  const packTile = (tx, ty) => (tx + TILE_COORD_BIAS) * TILE_COORD_SPAN + (ty + TILE_COORD_BIAS);
+  const unpackTileX = (code) => Math.floor(code / TILE_COORD_SPAN) - TILE_COORD_BIAS;
+  const unpackTileY = (code) => (code % TILE_COORD_SPAN) - TILE_COORD_BIAS;
+
   globalThis.Wilds = Object.assign(globalThis.Wilds || {}, {
     CONFIG,
     TERRAIN,
@@ -146,5 +152,8 @@
     PORTAL_PALETTE,
     PORTAL_TIMING,
     portalLightSources,
+    packTile,
+    unpackTileX,
+    unpackTileY,
   });
 })();

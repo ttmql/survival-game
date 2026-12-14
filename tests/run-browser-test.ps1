@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # 无头 Chrome/Edge 交互测试启动器。
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File .\tests\run-browser-test.ps1
@@ -66,7 +66,10 @@ $arguments = @(
   "about:blank"
 )
 
-$browser = Start-Process -FilePath $chrome -ArgumentList $arguments -WindowStyle Hidden -PassThru
+New-Item -ItemType Directory -Path $profile -Force | Out-Null
+$browserOut = Join-Path $profile "browser-stdout.log"
+$browserErr = Join-Path $profile "browser-stderr.log"
+$browser = Start-Process -FilePath $chrome -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardOutput $browserOut -RedirectStandardError $browserErr -PassThru
 Start-Sleep -Milliseconds 1600
 
 try {
@@ -76,8 +79,20 @@ try {
 finally {
   $previousPreference = $ErrorActionPreference
   $ErrorActionPreference = "SilentlyContinue"
-  taskkill.exe /PID $browser.Id /T /F 2>$null | Out-Null
-  Start-Sleep -Milliseconds 500
+  & node -e "const p=process.argv[1];Promise.race([fetch('http://127.0.0.1:'+p+'/json/version').then(r=>r.json()).then(v=>new Promise(res=>{if(!v?.webSocketDebuggerUrl)return res();const w=new WebSocket(v.webSocketDebuggerUrl);w.addEventListener('open',()=>{w.send(JSON.stringify({id:1,method:'Browser.close'}));setTimeout(()=>{try{w.close()}catch{}res()},250)});w.addEventListener('close',()=>res());w.addEventListener('error',()=>res())})),new Promise(r=>setTimeout(r,1500))]).catch(()=>{}).finally(()=>process.exit(0))" $Port 2>$null | Out-Null
+  if ($browser -and -not $browser.HasExited) {
+    [void]$browser.WaitForExit(1500)
+  }
+  if ($browser -and -not $browser.HasExited) {
+    taskkill.exe /PID $browser.Id /T /F 2>$null | Out-Null
+    Stop-Process -Id $browser.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+  }
+  for ($attempt = 0; $attempt -lt 5; $attempt++) {
+    if (-not (Test-Path -LiteralPath $profile)) { break }
+    Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $profile) { Start-Sleep -Milliseconds 300 }
+  }
   $ErrorActionPreference = $previousPreference
 }
 

@@ -1,22 +1,9 @@
 import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
-const port=Number(process.argv[2]),url=process.argv[3],delay=ms=>new Promise(r=>setTimeout(r,ms));
-let targets;
-for(let i=0;i<60;i++){try{targets=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json();break;}catch{await delay(200);}}
-assert(targets?.some(t=>t.type==='page'),'Browser debugging endpoint did not start');
-const ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
-await new Promise(r=>ws.addEventListener('open',r,{once:true}));
-let seq=0;const pending=new Map(),errors=[];
-ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
- if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(m.error):p.resolve(m.result);}});
-function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});}
-async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
-async function click(selector){
- const p=await evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('Missing target');el.scrollIntoView({block:'nearest'});const r=el.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2};})()`);
- await send('Input.dispatchMouseEvent',{type:'mouseMoved',...p});await send('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',clickCount:1});
-}
-async function key(code,key){await send('Input.dispatchKeyEvent',{type:'keyDown',code,key});await send('Input.dispatchKeyEvent',{type:'keyUp',code,key});}
-async function shot(name){const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(new URL(`../screenshots/browser-${name}.png`,import.meta.url),Buffer.from(r.data,'base64'));}
+import { connectCdp, delay } from './cdp-helper.mjs';
+
+const port = Number(process.argv[2]), url = process.argv[3];
+const { errors, send, evaluate, clickSelector: click, pressKey: key, screenshot: takeShot, close } = await connectCdp(port);
+const shot = name => takeShot(name, { prefix: 'browser-' });
 async function assertLivePanel(panel) {
  const before = await evaluate('({time:wildsGame.clock.time, cooldownClock:wildsGame.holyGunTime, audio:wildsGame.audioUpdates})');
  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -156,4 +143,4 @@ try{
  await key('Space',' ');await click('#exitGameFromPause');await click('#cancelExitGame');assert(await evaluate('wildsGame.paused'));
  await click('#exitGameFromPause');await click('#confirmExitGame');assert(!await evaluate('wildsGame.started'));
  assert.deepEqual(errors,[]);console.log('Mode browser checks passed: start modes, seed, catalogue/hotbar, flight, simulation, death recovery, exit cancellation and clean restart.');
-}finally{ws.close();}
+}finally{close();}

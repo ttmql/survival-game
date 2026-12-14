@@ -3,6 +3,7 @@
  */
 (function () {
   "use strict";
+  const { packTile } = Wilds;
   const T = Wilds.CONFIG.TILE_SIZE;
   const WALL_HEIGHT = 18;
   const FENCE_HEIGHT = 11;
@@ -113,30 +114,49 @@
       this.lightBuckets = new Map();
       const boundaryCache = new Map();
       const isBoundary = (tx, ty) => {
-        const key = `${tx},${ty}`;
-        if (!boundaryCache.has(key)) boundaryCache.set(key, boundary(tx, ty));
-        return boundaryCache.get(key);
+        const key = packTile(tx, ty);
+        let cached = boundaryCache.get(key);
+        if (cached === undefined) {
+          cached = boundary(tx, ty);
+          boundaryCache.set(key, cached);
+        }
+        return cached;
       };
-      const roofs = new Set(objects.filter(o => o.type === "roof").map(o => `${o.tx},${o.ty}`));
+      const roofObjects = [];
+      const roofs = new Set();
+      for (const o of objects) {
+        if (o.type === "roof") {
+          roofObjects.push(o);
+          roofs.add(packTile(o.tx, o.ty));
+        }
+      }
       const visited = new Set();
-      for (const start of roofs) {
-        if (visited.has(start)) continue;
-        const [sx, sy] = start.split(",").map(Number);
-        if (isBoundary(sx, sy)) { visited.add(start); continue; }
-        const pending = [[sx, sy]], cells = [], tiles = new Set();
+      const hasTile = function (tx, ty) { return this.tiles.has(packTile(tx, ty)); };
+      for (const roof of roofObjects) {
+        const sx = roof.tx, sy = roof.ty;
+        const startKey = packTile(sx, sy);
+        if (visited.has(startKey)) continue;
+        if (isBoundary(sx, sy)) { visited.add(startKey); continue; }
+        const pending = [sx, sy], cells = [], tiles = new Set();
         let closed = true;
         while (pending.length) {
-          const [x, y] = pending.pop(), k = `${x},${y}`;
+          const y = pending.pop(), x = pending.pop();
+          const k = packTile(x, y);
           if (visited.has(k)) continue;
-          visited.add(k); tiles.add(k); cells.push({ tx: x, ty: y });
-          for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+          visited.add(k);
+          tiles.add(k);
+          cells.push({ tx: x, ty: y });
+          const neighbors = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+          for (let i = 0; i < 4; i++) {
+            const nx = neighbors[i][0], ny = neighbors[i][1];
             if (isBoundary(nx, ny)) continue;
-            if (!roofs.has(`${nx},${ny}`)) closed = false;
-            else if (!visited.has(`${nx},${ny}`)) pending.push([nx, ny]);
+            const nk = packTile(nx, ny);
+            if (!roofs.has(nk)) closed = false;
+            else if (!visited.has(nk)) pending.push(nx, ny);
           }
         }
         if (closed) {
-          const room = { id: this.closedRooms.length + 1, cells, tiles };
+          const room = { id: this.closedRooms.length + 1, cells, tiles, hasTile };
           this.closedRooms.push(room);
           for (const k of tiles) this.byTile.set(k, room);
         }
@@ -146,9 +166,10 @@
       for (const room of this.closedRooms) {
         room.surfaceCells = room.cells.slice();
         for (const cell of room.cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const tx = cell.tx + dx, ty = cell.ty + dy, key = `${tx},${ty}`;
+          const tx = cell.tx + dx, ty = cell.ty + dy, key = packTile(tx, ty);
           if (isBoundary(tx, ty) && !this.byTile.has(key)) {
-            this.byTile.set(key, room); room.surfaceCells.push({ tx, ty });
+            this.byTile.set(key, room);
+            room.surfaceCells.push({ tx, ty });
           }
         }
         const bounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
@@ -165,12 +186,12 @@
       this.boundary = boundary;
     }
 
-    at(tx, ty) { return this.byTile.get(`${tx},${ty}`) || null; }
+    at(tx, ty) { return this.byTile.get(packTile(tx, ty)) || null; }
 
     updateLightFixture(object, added) {
       if (object.type !== "torch" && object.type !== "respawn_stele") return;
       const x = (object.tx + 0.5) * T, y = (object.ty + 0.5) * T;
-      const key = `${Math.floor(x / LIGHT_BUCKET_SIZE)},${Math.floor(y / LIGHT_BUCKET_SIZE)}`;
+      const key = packTile(Math.floor(x / LIGHT_BUCKET_SIZE), Math.floor(y / LIGHT_BUCKET_SIZE));
       const bucket = this.lightBuckets.get(key);
       if (!added) {
         if (bucket?.delete(object) && !bucket.size) this.lightBuckets.delete(key);
@@ -191,7 +212,7 @@
       const bottom = Math.floor((y + radius) / LIGHT_BUCKET_SIZE);
       for (let by = Math.floor((y - radius) / LIGHT_BUCKET_SIZE); by <= bottom; by++) {
         for (let bx = Math.floor((x - radius) / LIGHT_BUCKET_SIZE); bx <= right; bx++) {
-          const bucket = this.lightBuckets.get(`${bx},${by}`);
+          const bucket = this.lightBuckets.get(packTile(bx, by));
           if (!bucket) continue;
           for (const [object, light] of bucket) {
             if (light.room !== room || (!light.isTorch && !object.active)) continue;

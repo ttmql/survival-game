@@ -1,16 +1,8 @@
-import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
-const port=Number(process.argv[2]),url=process.argv[3],delay=ms=>new Promise(r=>setTimeout(r,ms));
-let targets;
-for(let i=0;i<60;i++){try{targets=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json();break;}catch{await delay(200);}}
-assert(targets?.some(t=>t.type==='page'),'Browser debugging endpoint did not start');
-const ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
-await new Promise(r=>ws.addEventListener('open',r,{once:true}));
-let seq=0;const pending=new Map(),errors=[];
-ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
- if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(m.error):p.resolve(m.result);}});
-function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});}
-async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
+import assert from "node:assert/strict";
+import { connectCdp, delay } from "./cdp-helper.mjs";
+
+const port = Number(process.argv[2]), url = process.argv[3];
+const { errors, send, evaluate, screenshot, close } = await connectCdp(port);
 
 async function waitAudio(state) {
   for(let i=0;i<50;i++) {
@@ -46,8 +38,7 @@ try {
     const {left,top,width,height}=document.querySelector(".pause-card").getBoundingClientRect();
     return {x:left-28,y:top-28,width:width+56,height:height+56,scale:1};
   })()`);
-  const shot=await send("Page.captureScreenshot",{format:"png",clip});
-  await writeFile(new URL("../screenshots/sound-settings.png",import.meta.url),Buffer.from(shot.data,"base64"));
+  await screenshot("sound-settings", { clip });
   assert.deepEqual(await evaluate(`(()=>{
     document.querySelectorAll("[data-volume]").forEach((s,i)=>{
       s.value=i*25; s.dispatchEvent(new Event("input"));s.focus();
@@ -222,4 +213,4 @@ try {
   console.log("Indoor rain, dungeon, loot, cage, accessories and resurrection passed");
   assert.deepEqual(errors,[]);
   console.log("Sound settings, pause, panning, voice limits, release, caves and lava passed");
-} finally { ws.close(); }
+} finally { close(); }

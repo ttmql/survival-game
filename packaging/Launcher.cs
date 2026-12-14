@@ -30,7 +30,8 @@ internal static class Launcher
             using (var sha = SHA256.Create())
                 version = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "").Substring(0, 24);
             string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WildsGameDesktop");
-            string content = Path.Combine(home, "versions", version);
+            string versionsRoot = Path.Combine(home, "versions");
+            string content = Path.Combine(versionsRoot, version);
             using (var mutex = new System.Threading.Mutex(false, "Local\\WildsGameExtract-" + version))
             {
                 try { mutex.WaitOne(); }
@@ -55,6 +56,7 @@ internal static class Launcher
                             }
                         }
                         File.WriteAllText(Path.Combine(content, ".complete"), version);
+                        CleanupOldVersions(versionsRoot, version);
                     }
                 }
                 finally { mutex.ReleaseMutex(); }
@@ -71,8 +73,24 @@ internal static class Launcher
         }
         catch (Exception error)
         {
-            MessageBox.Show("游戏启动失败：\n" + error.Message, "荒野方界", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("游戏启动失败：\n" + error.Message, "悠然求生", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private static void CleanupOldVersions(string versionsRoot, string activeVersion)
+    {
+        try
+        {
+            if (!Directory.Exists(versionsRoot)) return;
+            foreach (string directory in Directory.GetDirectories(versionsRoot))
+            {
+                if (string.Equals(Path.GetFileName(directory), activeVersion, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try { Directory.Delete(directory, true); }
+                catch { /* Skip directories held open by another running game window. */ }
+            }
+        }
+        catch { /* Best-effort cleanup only. */ }
     }
 
     private static string FindBrowser()

@@ -1,31 +1,9 @@
-// Real-browser scene and rendering checks. Run using run-browser-test.ps1 -CheckScript buildings-browser.mjs.
+// Real-browser shallow/deep water and driftwood checks. Run using run-browser-test.ps1 -CheckScript water-browser.mjs.
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { connectCdp, delay } from "./cdp-helper.mjs";
 
 const port = Number(process.argv[2]), url = process.argv[3];
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-let targets;
-for (let i = 0; i < 50; i++) {
-  try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); break; } catch { await delay(200); }
-}
-const ws = new WebSocket(targets.find(t => t.type === "page").webSocketDebuggerUrl);
-await new Promise(resolve => ws.addEventListener("open", resolve, { once: true }));
-let seq = 0; const pending = new Map(), errors = [];
-ws.addEventListener("message", e => {
-  const m = JSON.parse(e.data);
-  if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text);
-  if (pending.has(m.id)) { const { resolve, reject } = pending.get(m.id); pending.delete(m.id); m.error ? reject(m.error) : resolve(m.result); }
-});
-function send(method, params = {}) { return new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); }); }
-async function evaluate(expression) {
-  const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
-  if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-  return result.result.value;
-}
-async function screenshot(name) {
-  const result = await send("Page.captureScreenshot", { format: "png" });
-  await writeFile(new URL(`../screenshots/${name}.png`, import.meta.url), Buffer.from(result.data, "base64"));
-}
+const { errors, send, evaluate, screenshot, close } = await connectCdp(port);
 try {
  await send("Page.enable");await send("Runtime.enable");await send("Page.navigate",{url});
  for(let i=0;i<100;i++){if(await evaluate("!!globalThis.wildsGame"))break;await delay(100);}
@@ -69,4 +47,4 @@ const flow=await evaluate(`(async()=>{
  assert.ok(flow.peak>0&&flow.peak<0.04&&flow.onset<0.001,"flow must have a soft, quiet envelope");
  assert.deepEqual(errors,[]);
  console.log("Water browser checks passed: depth visuals, oxygen, bottle collection, smelting sound, float support and creature collisions.");
-}finally{ws.close();}
+}finally{close();}
