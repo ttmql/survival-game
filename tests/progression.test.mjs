@@ -125,6 +125,26 @@ test('player and monster projectiles pass corpses and still hit living creatures
    assert.equal(living.health,90);assert.equal(corpse.health,0);assert.equal(g.projectiles.length,0);
  }
 });
+test("projectiles retain hit order and the surviving draw order when several expire together", () => {
+  const g = game();
+  g.projectiles = [];
+  g.projectilePathBlocked = () => false;
+  g.player.x = 1000;
+  g.player.y = 1000;
+  const frontInList = g.spawnMob("pig", 2, 0);
+  const closer = g.spawnMob("pig", 1, 0);
+  const hits = [];
+  g.damageMob = (mob, damage) => hits.push([mob, damage]);
+  const first = g.spawnProjectile("arrow", "player", 0, 50, 100, 50, 1, 100, 1000);
+  g.spawnProjectile("arrow", "player", 0, 10, 100, 10, 2, 100, 1000);
+  const middle = g.spawnProjectile("arrow", "player", 0, 60, 100, 60, 3, 100, 1000);
+  g.spawnProjectile("arrow", "player", 0, 10, 100, 10, 4, 100, 1000);
+  g.spawnProjectile("arrow", "player", 0, 70, 100, 70, 5, 100, 2);
+  g.updateProjectiles(0.61);
+  assert.deepEqual(hits, [[frontInList, 4], [frontInList, 2]]);
+  assert.equal(closer.health, 100);
+  assert.deepEqual(Array.from(g.projectiles), [first, middle]);
+});
 test('monster selection uses zombie:archer:spider:enderman:Lucian weights 10:8:5:4:1',()=>{
  const g=game(),counts={};const original=context.Math.random;
  for(let n=0;n<28;n++){context.Math.random=()=> (n+.5)/28;const type=g.rollMonsterType();counts[type]=(counts[type]||0)+1;}
@@ -246,13 +266,13 @@ test("Teleport checks explored range and collisions, channels for five seconds a
   const gear = g.summoner.equipped();
   g.mapOpen = true;
   g.closeMap = () => { g.mapOpen = false; g.mapPortalTarget = null; };
-  g.mapPortalTarget = {x: 2410, y: 10};
+  g.mapPortalTarget = {x: 3010, y: 10};
   assert(!g.summoner.teleportPreview(g.mapPortalTarget, true).valid);
   assert(!g.summoner.start(gear, true));
   assert.equal(gear.stack.durability, 25);
-  g.explored.add(g.tileKey(120, 0));
-  g.explored.add(g.tileKey(121, 0));
-  assert(!g.summoner.teleportPreview({x: 2430, y: 10}, true).valid);
+  g.explored.add(g.tileKey(150, 0));
+  g.explored.add(g.tileKey(151, 0));
+  assert(!g.summoner.teleportPreview({x: 3030, y: 10}, true).valid);
   g.player.isBlockedArea = l => l > 2000;
   assert(!g.summoner.teleportPreview(g.mapPortalTarget, true).valid);
   g.player.isBlockedArea = () => false;
@@ -266,8 +286,8 @@ test("Teleport checks explored range and collisions, channels for five seconds a
   g.summoner.update(4.9);
   assert.equal(g.player.x, 10);
   g.summoner.update(0.1);
-  assert.equal(g.player.x, 2410);
-  assert.equal(g.lastPlayerSafe.x, 2410);
+  assert.equal(g.player.x, 3010);
+  assert.equal(g.lastPlayerSafe.x, 3010);
   assert.equal(g.holyGunRemaining(gear.stack), 120);
   assert.equal(g.player.cameraOffset.duration, 1);
   g.updatePortalCamera(1);
@@ -352,7 +372,10 @@ test("Heal, Barrier, Ghost and Cleanse apply timed player effects", () => {
   shield.player.takeDamage(25, {type: "drowning"});
   shield.damagePlayer(25, {name: "僵尸"});
   assert.equal(shield.player.health, 100);
-  shield.summoner.update(3);
+  shield.summoner.update(4.5);
+  shield.player.takeDamage(25);
+  assert.equal(shield.player.health, 100);
+  shield.summoner.update(0.5);
   shield.player.takeDamage(25);
   assert.equal(shield.player.health, 75);
 

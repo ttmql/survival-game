@@ -24,7 +24,7 @@ async function evaluate(expression) {
 }
 async function screenshot(name) {
   const result = await send("Page.captureScreenshot", { format: "png" });
-  await writeFile(new URL(`../screenshots/${name}.png`, import.meta.url), Buffer.from(result.data, "base64"));
+  await writeFile(new URL(`../screenshots/browser-${name}.png`, import.meta.url), Buffer.from(result.data, "base64"));
 }
 try {
   await send("Page.enable"); await send("Runtime.enable"); await send("Page.navigate", { url });

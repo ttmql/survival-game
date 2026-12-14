@@ -95,6 +95,32 @@ test("doors and fence gates open a passage but retain the blocking slot", () => 
     assert.equal(g.placedObjectAt(1, 0).open, false);
   }
 });
+test("cached sweeps match per-pixel collision and refresh after a door changes", () => {
+  const g = game();
+  place(g, "wood_door");
+  place(g, "wood_fence", -1, 0);
+  const reference = (x1, y1, x2, y2) => {
+    const dx = x2 - x1, dy = y2 - y1;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
+    for (let i = 0; i <= steps; i++) {
+      const x = x1 + dx * (i / steps), y = y1 + dy * (i / steps);
+      if (g.groundAreaBlocked(x - 0.5, y - 0.5, x + 0.5, y + 0.5)) return true;
+    }
+    return false;
+  };
+  for (const open of [false, true]) {
+    if (open) g.openPlacedObject(1, 0);
+    g.withCollisionTiles(() => {
+      assert.equal(g.projectilePathBlocked(30, -10, 30, 25), !open);
+      for (let x = -30; x <= 40; x += 5) for (let y = -10; y <= 25; y += 5) {
+        for (const [dx, dy] of [[30, 15], [3, 37], [-35, 5], [0, 0], [80, 85]]) {
+          assert.equal(g.projectilePathBlocked(x, y, x + dx, y + dy), reference(x, y, x + dx, y + dy));
+        }
+      }
+    });
+  }
+  assert.equal(g.collisionTiles, null);
+});
 test("all four single-neighbour door hinges attach to that neighbour", () => {
   for (const [dx, dy, horizontal, near] of [[-1, 0, true, true], [1, 0, true, false], [0, -1, false, true], [0, 1, false, false]]) {
     for (const [door, neighbour] of [["wood_door", "wall"], ["fence_gate", "wood_fence"]]) {
@@ -187,6 +213,29 @@ test("hover placement shares validation, preserves inventory and supports elevat
   assert.equal(g.renderTarget().valid, false);
   g.pointerTile = { tx: 20, ty: 0 }; assert.equal(g.renderTarget().valid, false);
   g.pointerInside = false; assert.equal(g.renderTarget(), null);
+});
+test("fixture rendering follows the camera and retains roof connections outside its view", () => {
+  const g = game(), r = Object.create(W.Renderer.prototype);
+  for (let x = 0; x <= 30; x++) g.addPlacedObject(W.ITEMS.roof, x, 0, [{ tx: x, ty: 0 }]);
+  g.addPlacedObject(W.ITEMS.wall, 80, 0, [{ tx: 80, ty: 0 }]);
+  const visible = r.prepareBuildings(g.placedObjectTiles, g.getRoomIndex(), g.player, 360, -140);
+  assert(visible.some(object => object.tx === 30));
+  assert(!visible.some(object => object.tx === 0 || object.tx === 80));
+  assert(r.transparentRoofTiles.has("30,0"));
+  g.finishObjectMining({ tx: 9, ty: 0 });
+  r.prepareBuildings(g.placedObjectTiles, g.getRoomIndex(), g.player, 360, -140);
+  assert(!r.transparentRoofTiles.has("30,0"));
+});
+test("an offscreen torch can light the view without entering the building draw list", () => {
+  const g = game(), r = Object.create(W.Renderer.prototype);
+  g.addPlacedObject(W.ITEMS.torch, -6, 1, [{ tx: -6, ty: 1 }]);
+  g.addPlacedObject(W.ITEMS.torch, -30, 1, [{ tx: -30, ty: 1 }]);
+  const rooms = g.getRoomIndex();
+  const visible = r.prepareBuildings(g.placedObjectTiles, rooms, g.player, 0, 0);
+  r.prepareFixtureLighting(rooms, { darkness: 0.72 }, 0, 0);
+  assert.equal(visible.length, 0);
+  assert.equal(r.outdoorSources.length, 1);
+  assert.equal(r.outdoorSources[0].tx, -6);
 });
 test("occlusion detects objects hidden by taller fixtures below, never same-cell layers", () => {
   const r = Object.create(W.Renderer.prototype); r.buildingTiles = new Map();

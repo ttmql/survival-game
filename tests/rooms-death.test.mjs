@@ -35,6 +35,21 @@ function house(g, x = 0) {
     else add(g, "roof", tx + x, ty);
   }
 }
+test("rain and storms slow only the units outside a sealed room", () => {
+  const g=game(); house(g);
+  g.player.x=30; g.player.y=30;
+  const door=g.placedObjectAt(2,2);
+  for(const [weather,speed] of [["rain",.7],["storm",.5]]) {
+    g.weatherAt=()=>weather;
+    assert.equal(g.weatherSpeed(),1);
+    assert.equal(g.weatherSpeed({x:50,y:30}),1);
+    assert.equal(g.weatherSpeed({x:110,y:30}),speed);
+    door.open=true; g.invalidateRooms();
+    assert.equal(g.weatherSpeed(),speed);
+    door.open=false; g.invalidateRooms();
+    assert.equal(g.weatherSpeed(),1);
+  }
+});
 test("the exact covered closed-door example is enclosed", () => {
   const g = game(); house(g);
   assert.equal(g.getRoomIndex().closedRooms.length, 1);
@@ -88,6 +103,35 @@ test("enclosed rooms have no ambient daylight; wall-mounted torches light interi
   assert.equal(g.isPositionLit(30, 30), false);
   add(g, "torch", 0, 3); assert.equal(g.isPositionLit(30, 30), false, "outside light cannot cross the sealed boundary");
   add(g, "torch", 0, 1); assert.equal(g.isPositionLit(30, 30), true);
+});
+test("torch edits update nearby light without rebuilding rooms or scanning fixtures", () => {
+  const g = game(); house(g); g.clock.setTimeOfDay(22);
+  const rooms = g.getRoomIndex();
+  g.placedObjects.values = () => assert.fail("this query should reuse the room index");
+  add(g, "torch", 0, 3);
+  assert.equal(g.getRoomIndex(), rooms);
+  assert.equal(g.isPositionLitBySource(10, 70), true);
+  assert.equal(g.isPositionLitBySource(129, 70), true);
+  assert.equal(g.isPositionLitBySource(130, 70), false, "the torch radius is exclusive");
+  assert.equal(g.isPositionLitBySource(30, 30), false);
+  g.finishObjectMining({ tx: 0, ty: 3 });
+  assert.equal(g.getRoomIndex(), rooms);
+  assert.equal(g.isPositionLitBySource(10, 70), false);
+});
+test("activating a stele updates light and opening a door redistributes torch light", () => {
+  const g = game(); house(g); g.clock.setTimeOfDay(22);
+  add(g, "torch", 0, 1);
+  add(g, "respawn_stele", -5, 0);
+  const rooms = g.getRoomIndex();
+  assert.equal(g.isPositionLit(-90, 10), false);
+  g.activateRespawnStele(g.placedObjectAt(-5, 0));
+  assert.equal(g.getRoomIndex(), rooms);
+  assert.equal(g.isPositionLit(-90, 10), true);
+  assert.equal(g.isPositionLit(50, 70), false);
+  g.player.x = 50; g.player.y = 70;
+  g.openPlacedObject(2, 2);
+  assert.notEqual(g.getRoomIndex(), rooms);
+  assert.equal(g.isPositionLit(50, 70), true);
 });
 test("unseen dark enclosed rooms permit daytime spawning, visible or lit ones do not", () => {
   const g = game(); house(g, 20); g.clock.setTimeOfDay(12);

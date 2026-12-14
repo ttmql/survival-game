@@ -191,10 +191,17 @@ test("neutral enderman does not switch combat music, while a provoked one does",
 });
 test("hidden enderman silhouettes do not provoke and lethal melee names the killer", () => {
   const g = game(), mob = g.spawnMob("enderman", 4, 0);
-  const foreground = { type: "wall" };
-  g.placedObjects = new Map([["wall", foreground]]);
+  g.placedObjects = new Map();
+  g.placedObjectTiles = new Map();
+  g.placedObjectSequence = 0;
+  g.addPlacedObject(W.ITEMS.wall, 4, 1, [{ tx: 4, ty: 1 }]);
+  g.addPlacedObject(W.ITEMS.wall, 100, 1, [{ tx: 100, ty: 1 }]);
   g.renderer = {
-    mobOccluders: () => [foreground],
+    mobOccluders: (_, candidates) => {
+      assert.equal(candidates.length, 1);
+      assert.equal(candidates[0].tx, 4);
+      return candidates;
+    },
     fixtureBounds: () => ({ left: 80, right: 100, top: -30, bottom: 30 }),
   };
   assert.equal(g.endermanHovered(mob, { x: 90, y: -16 }), false);

@@ -3,16 +3,17 @@
   "use strict";
 
   const TILE = Wilds.CONFIG.TILE_SIZE;
-  const RANGE = 120 * TILE;
+  const TELEPORT_RANGE = 150;
+  const BARRIER_DURATION = 5;
   const CHANNEL_SECONDS = 5;
   const EPSILON = 1e-8;
   const SPELLS = Object.freeze({
     flash: { name: "闪现", description: "你可以向鼠标方向瞬移一段距离", cooldown: 60, color: "#ffe377" },
-    teleport: { name: "传送", description: "你可以主动传送至你选择的地方，最大范围120格", cooldown: 120, color: "#77d7ff" },
+    teleport: { name: "传送", description: `你可以主动传送至你选择的地方，最大范围${TELEPORT_RANGE}格`, range: TELEPORT_RANGE, cooldown: 120, color: "#77d7ff" },
     ignite: { name: "引燃", description: "你可以对最近单位施加持续恒温火烤", cooldown: 60, color: "#ff793e", targeted: true },
     smite: { name: "惩戒", description: "你可以对最近单位造成大量伤害，如果导致目标死亡，目标掉落物×2", cooldown: 60, color: "#ffcc68", targeted: true },
     heal: { name: "治疗", description: "使用后加速运动30%并且三秒内每秒恢复20点血量", cooldown: 60, color: "#80f9a0" },
-    barrier: { name: "屏障", description: "三秒内获得无敌护盾，抵挡一切伤害", cooldown: 60, color: "#ffe596" },
+    barrier: { name: "屏障", description: `${BARRIER_DURATION}秒内获得无敌护盾，抵挡一切伤害`, duration: BARRIER_DURATION, cooldown: 60, color: "#ffe596" },
     exhaust: { name: "虚弱", description: "你可以对最近单位挂上虚弱，8秒内其受到伤害翻倍", duration: 8, cooldown: 60, color: "#c3a4ff", targeted: true },
     ghost: { name: "疾跑", description: "使用后8秒内移动速度翻倍", duration: 8, cooldown: 35, color: "#9fceff" },
     cleanse: { name: "净化", description: "使用后移除所有负面效果", cooldown: 60, color: "#b2fff4" },
@@ -58,7 +59,7 @@
       const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
       const distance = Math.hypot(x - game.player.x, y - game.player.y);
       const explored = !fromMap || game.explored.has(game.tileKey(tx, ty));
-      return { x, y, valid: distance <= RANGE && explored && game.player.canOccupy(x, y) };
+      return { x, y, valid: distance <= SPELLS.teleport.range * TILE && explored && game.player.canOccupy(x, y) };
     }
 
     teleportPreview(point, fromMap) {
@@ -168,7 +169,7 @@
         this.heal = { next: this.time + 1, ticks: 3 };
         this.syncPlayerBuffs();
       } else if (id === "barrier") {
-        this.barrierUntil = this.time + 3;
+        this.barrierUntil = this.time + this.spell.duration;
         this.syncPlayerBuffs();
       } else if (id === "exhaust") {
         target.summonerWeakUntil = this.time + this.spell.duration;

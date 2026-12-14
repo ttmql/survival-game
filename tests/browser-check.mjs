@@ -282,7 +282,7 @@ const STATE_EXPRESSION = `(() => {
     monsterTarget: g.monsterTarget,
     audioScene: g.audio ? g.audio.scene : null,
     audioTracks: window.Wilds.MUSIC_TRACKS || [],
-    chickenSound: g.audio ? g.audio.chickenSoundUrl : null,
+    animalHurtUrl: g.audio?.animalHurtUrl,
     animalHurtCount: g.audio ? g.audio.animalHurtCount : 0,
     monsterHurtCount: g.audio ? g.audio.monsterHurtCount : 0,
     playerHurtCount: g.audio ? g.audio.playerHurtCount : 0,
@@ -577,12 +577,12 @@ async function main() {
   check("satiety starts full and is shown in the top-left", initial.satiety === 100 && initial.maxSatiety === 100 && initial.satietyText === "100 / 100", initial.satietyText);
   check("animal and monster density targets are three per view", initial.animalTarget === 3 && initial.monsterTarget === 3, JSON.stringify({ animals: initial.animalTarget, monsters: initial.monsterTarget }));
   check(
-    "the audio director has the four improved tracks plus night/combat and the chicken hurt sound",
-    initial.audioTracks.length === 6 &&
-    ["day1", "day2", "dawn", "dusk", "night", "combat"].every((track) => initial.audioTracks.includes(track)) &&
-    initial.chickenSound === "Music/chicken.wav" &&
+    "the audio director has the surface and cave tracks plus the original animal sample",
+    initial.audioTracks.length === 8 &&
+    ["day1", "day2", "dawn", "dusk", "night", "combat", "cave1", "cave2"].every((track) => initial.audioTracks.includes(track)) &&
+    initial.animalHurtUrl === "Music/chicken.wav" &&
     initial.audioScene === "dawn",
-    JSON.stringify({ tracks: initial.audioTracks, scene: initial.audioScene, chicken: initial.chickenSound })
+    JSON.stringify({ tracks: initial.audioTracks, scene: initial.audioScene, sample: initial.animalHurtUrl })
   );
   check("player starts on land", initial.isDiving === false && initial.stateText === "陆地", initial.stateText);
   check("game clock is horizontally centred in the HUD", initial.clockLayout.displayed && Math.abs(initial.clockLayout.centerOffset) < 2, JSON.stringify(initial.clockLayout));
@@ -1499,7 +1499,7 @@ async function main() {
       names: cards.map((card) => card.querySelector(".recipe-name").textContent),
       available: cards.filter((card) => card.classList.contains("is-available")).length,
       unavailable: cards.filter((card) => card.classList.contains("is-unavailable")).length,
-      disabled: cards.filter((card) => card.querySelector(".craft-button").disabled).length
+      disabled: cards.filter((card) => (card.click(),document.querySelector("#recipeDetail .craft-button").disabled)).length
     };
   })()`);
   check(
@@ -1544,9 +1544,9 @@ async function main() {
     const card = document.querySelector('.recipe-card[data-recipe="recipe_wood_axe"]');
     card.click();
     return {
-      hidden: document.getElementById("itemDetail").hidden,
-      name: document.getElementById("itemDetailName").textContent,
-      description: document.getElementById("itemDetailDescription").textContent
+      hidden: document.getElementById("recipeDetail").hidden,
+      name: document.querySelector("#recipeDetail h3").textContent,
+      description: document.querySelector("#recipeDetail p").textContent
     };
   })()`);
   check(
@@ -1560,7 +1560,7 @@ async function main() {
 
   const craftInfo = await cdp.evaluate(`(() => {
     const g = window.wildsGame;
-    const button = document.querySelector('#recipeList .craft-button[data-recipe="recipe_wood_axe"]');
+    const button = document.querySelector('#recipeDetail .craft-button[data-recipe="recipe_wood_axe"]');
     const enabled = button && !button.disabled;
     const before = {
       wood: g.inventory.countItem("wood"),
@@ -2262,7 +2262,7 @@ async function main() {
   await delay(120);
   const hitSheep = await cdp.evaluate(STATE_EXPRESSION);
   check("player melee attacks damage nearby mobs", hitSheep.mobs.some((mob) => mob.type === "sheep" && mob.health < mob.maxHealth), JSON.stringify(hitSheep.mobs));
-  check("creature hits play the required chicken.wav cry", hitSheep.animalHurtCount > 0, String(hitSheep.animalHurtCount));
+  check("creature hits trigger their hurt sound", hitSheep.animalHurtCount > 0, String(hitSheep.animalHurtCount));
 
   await cdp.evaluate(`(() => {
     const g = window.wildsGame;
@@ -2457,15 +2457,7 @@ async function main() {
       }
     }
     if (!spot) return null;
-    const key = spot.tx + "," + spot.ty;
-    g.placedObjects.set(key, {
-      id: 99001,
-      type: "storage_chest",
-      itemId: "storage_chest",
-      tx: spot.tx,
-      ty: spot.ty,
-      storage: new Array(32).fill(null)
-    });
+    g.addPlacedObject(Wilds.ITEMS.storage_chest, spot.tx, spot.ty, [spot]);
     const cx = (spot.tx + 0.5) * 20;
     const cy = (spot.ty + 0.5) * 20;
     g.spawnProjectile("arrow", "player", cx - 16, cy, cx + 30, cy, 40, 2000, 90);
@@ -2951,7 +2943,7 @@ async function main() {
       available: cards.filter((card) => card.classList.contains("is-available")).length,
       unavailableDisabled: cards
         .filter((card) => card.classList.contains("is-unavailable"))
-        .every((card) => card.querySelector(".craft-button").disabled),
+        .every((card) => (card.click(),document.querySelector("#recipeDetail .craft-button").disabled)),
       panelTop: panel.top,
       panelBottom: panel.bottom,
       panelLeft: panel.left,

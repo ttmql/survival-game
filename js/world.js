@@ -326,7 +326,7 @@
 
       if (removedFeatures.has(tileKey(x, y)) || layout?.contains(x, y)) return FEATURE.NONE;
       const terrain = terrainAt(x, y);
-      if (terrain === TERRAIN.OCEAN) return waterDepthAt(x, y) === 2 && hash2(x, y, seed ^ 0x6a71c932) < 0.08 ? FEATURE.SILICA : FEATURE.NONE;
+      if (terrain === TERRAIN.OCEAN) return waterDepthAt(x, y) === 2 && hash2(x, y, seed ^ 0x6a71c932) < 0.01 ? FEATURE.SILICA : FEATURE.NONE;
 
       const field = terrain === TERRAIN.GRASS ? TREE_FIELD : COAL_FIELD;
       const density = noise2(

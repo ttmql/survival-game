@@ -114,4 +114,25 @@ test('short clicks place fixtures on coal and floating supports on silica withou
   clickItem('wall');assert.equal(h.placedObjectAt(1,0).type,'wall');assert.equal(h.world.featureAt(1,0),feature);
  }
 });
+test("new items can reuse smelting and world actions through their definitions", () => {
+  const h = game();
+  h.initFarming();
+  const material = { id: "test_ore", name: "Test ore", kind: "material", maxStack: 64, smeltsTo: "glass" };
+  const fertilizer = { id: "test_fertilizer", name: "Test fertilizer", kind: "material", maxStack: 64, worldUse: "fertilize" };
+  h.inventory = new W.Inventory({ ...W.ITEMS, [material.id]: material, [fertilizer.id]: fertilizer });
+  h.furnaceObject = { fuel: 1 };
+  h.furnaceFeedback = {};
+  h.renderFurnace = () => {};
+  h.inventory.setSlot("backpack", 0, { itemId: material.id, count: 1 });
+  h.useFurnaceSlot("backpack", 0);
+  assert.equal(h.inventory.countItem("glass"), 1);
+  assert.equal(h.furnaceObject.fuel, 0);
+
+  h.farm.set("1,0", { tx: 1, ty: 0, crop: "wheat", growth: 1 });
+  h.inventory.setSlot("equipment", 0, { itemId: fertilizer.id, count: 1 });
+  h.selectedSlot = { area: "equipment", index: 0 };
+  h.performHeldClick(1, 0, { x: 30, y: 10 });
+  assert.equal(h.farm.get("1,0").growth, 2);
+  assert.equal(h.inventory.countItem(fertilizer.id), 0);
+});
 console.log('All items can mine fixtures/terrain and attack creatures; short-use and hold-to-dig remain distinct.');

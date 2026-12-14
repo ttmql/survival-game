@@ -69,6 +69,37 @@
             你的浏览器需要支持 Canvas 2D 才能运行这个游戏。
           </canvas>
           <div class="dive-overlay" aria-hidden="true"></div>
+          <div class="cave-prompt" id="cavePrompt" hidden>
+            <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <path d="M2 22L5 12L11 6L18 5L24 12L26 22Z" fill="#66583c" stroke="#e7c987" stroke-linejoin="round"/>
+              <path d="M8 22V16L12 11H17L21 16V22Z" fill="#13221c" stroke="#e7c987"/>
+              <path d="M5 12L10 14M12 11L11 6M17 11L18 5M20 15L24 12M2 22H26" stroke="#e7c987"/>
+              <path d="M11 19L14 16L17 19" stroke="#f9e1a5" stroke-width="1.5"/>
+            </svg>
+            <span id="caveDestination"></span><kbd>G</kbd>
+          </div>
+          <div class="revival-sigil" id="revivalSigil" hidden>
+            <svg viewBox="0 0 128 128" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="reviveGold" x2="0" y2="1">
+                  <stop stop-color="#fff8cb"/><stop offset="1" stop-color="#d69545"/>
+                </linearGradient>
+              </defs>
+              <circle cx="64" cy="64" r="52" fill="#10251ff5" stroke="#ddbc7880"/>
+              <circle cx="64" cy="64" r="46" stroke="#e1c88d30" stroke-width="3"/>
+              <circle id="revivalArc" cx="64" cy="64" r="46" stroke="url(#reviveGold)" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="100" transform="rotate(-90 64 64)"/>
+              <g fill="#f9d996">
+                <path d="M64 2L68 12L64 19L60 12ZM64 126L68 116L64 109L60 116Z"/>
+                <path d="M2 64L12 60L19 64L12 68ZM126 64L116 60L109 64L116 68Z"/>
+              </g>
+              <path d="M64 27L71 34L69 49L85 47L91 54L85 61L69 59L71 90L64 100L57 90L59 59L43 61L37 54L43 47L59 49L57 34Z" fill="url(#reviveGold)" stroke="#fff3be" stroke-width="1.4"/>
+              <path d="M64 34V89M44 54H84" stroke="#fff7d4" stroke-width="2"/>
+              <path d="M64 43L73 54L64 65L55 54Z" fill="#196957" stroke="#fff4c4" stroke-width="2"/>
+              <path d="M64 48L68 54L64 60L60 54Z" fill="#9dffe1"/>
+              <path d="M37 74L40 69L43 74L40 79ZM85 74L88 69L91 74L88 79Z" fill="#8ce4c2"/>
+            </svg>
+            <div class="revival-caption"><span>复活甲</span><b id="revivalSeconds">3</b>秒后复活</div>
+          </div>
 
           <p id="foodRestriction" hidden style="position:absolute;left:14px;top:210px;color:#efd69a;background:#18291ee6;padding:8px;border-radius:6px;z-index:12;font-size:12px"></p>
           <aside class="minimap-panel" id="minimapPanel" aria-label="附近小地图">
@@ -182,6 +213,10 @@
                 </div>
                 <button class="exit-button" id="closeBackpack" type="button">退出</button>
               </div>
+              <section id="accessoryPanel">
+                <div class="accessory-head"><strong>首饰栏</strong><span id="accessoryStatus">仅佩戴时生效 · 同款限一件</span></div>
+                <div id="accessoryGrid" class="backpack-grid"></div>
+              </section>
               <div class="backpack-grid" id="backpackGrid"></div>
               <div id="creativeCatalogue" hidden>
                 <div id="creativeCategories" class="creative-categories" role="group" aria-label="全部物品分类"></div>
@@ -201,7 +236,10 @@
                 </div>
                 <button class="exit-button" id="closeWorkbench" type="button">退出</button>
               </div>
-              <div class="recipe-list" id="recipeList"></div>
+              <div class="craft-layout">
+                <div class="recipe-list" id="recipeList"></div>
+                <section id="recipeDetail" aria-live="polite"></section>
+              </div>
               <p class="workbench-feedback" id="workbenchFeedback" aria-live="polite"></p>
             </section>
           </div>
@@ -426,9 +464,20 @@
         </div>
       </section>
     </div>
-    <div id="pauseOverlay" hidden style="position:fixed;inset:0;z-index:1000;background:#08110dcc;backdrop-filter:blur(4px);color:#eee5cf;text-align:center;padding-top:30vh">
-      <h2 style="font-size:32px">游戏已暂停</h2><p>按空格继续游戏</p><button id="resumeGame" class="exit-button" type="button">继续游戏</button>
-      <button id="exitGameFromPause" class="exit-button" type="button">退出游戏</button>
+    <div id="pauseOverlay" hidden>
+      <section class="pause-card" aria-labelledby="pauseTitle">
+        <h2 id="pauseTitle">游戏已暂停</h2>
+        <fieldset class="volume-panel">
+          <legend>声音设置</legend>
+          <label>背景音乐<input type="range" min="0" max="100" value="100" data-volume="music"><output>100%</output></label>
+          <label>环境音<input type="range" min="0" max="100" value="100" data-volume="ambient"><output>100%</output></label>
+          <label>操作音<input type="range" min="0" max="100" value="100" data-volume="action"><output>100%</output></label>
+          <label>战斗音<input type="range" min="0" max="100" value="100" data-volume="combat"><output>100%</output></label>
+        </fieldset>
+        <button id="resumeGame" class="exit-button" type="button">继续游戏</button>
+        <button id="exitGameFromPause" class="exit-button" type="button">退出游戏</button>
+        <p>按空格继续游戏</p>
+      </section>
     </div>
     <div id="skillKeyboard" class="skill-keyboard-overlay" hidden>
       <section class="skill-keyboard-panel" role="dialog" aria-modal="true" aria-labelledby="skillKeyboardTitle">
@@ -522,8 +571,10 @@
   <script src="js/inventory.js" defer></script>
   <script src="js/summoner.js" defer></script>
   <script src="js/renderer.js" defer></script>
+  <script src="js/soundscape.js" defer></script>
   <script src="js/audio.js" defer></script>
   <script src="js/test-map.js" defer></script>
+  <script src="js/caves.js" defer></script>
   <script src="js/game.js" defer></script>
 </body>
 </html>

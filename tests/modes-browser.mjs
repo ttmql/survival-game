@@ -71,7 +71,7 @@ try{
  })()`);
  await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...teleportAim});
  assert(await evaluate('wildsGame.summoner.teleportPreview(wildsGame.mapPortalTarget, true)?.valid'));
- assert.match(await evaluate('wildsGame.mapActionHint.textContent'), /6 手环传送 120格/);
+ assert.match(await evaluate('wildsGame.mapActionHint.textContent'), /6 手环传送 150格/);
  await key('Digit6', '6');
  assert(await evaluate('wildsGame.summoner.channel && !wildsGame.mapOpen'));
  await evaluate('wildsGame.summoner.update(5)');

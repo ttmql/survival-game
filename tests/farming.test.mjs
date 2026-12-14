@@ -40,4 +40,58 @@ const ids=['sapling','wheat_seed','rice_seed','wheat','rice','wood_bowl','bread'
 assert.equal(new Set(ids.map(id=>W.ITEMS[id].icon)).size,ids.length);
 assert.notEqual(W.ITEMS.wood_hoe.icon,W.ITEMS.wood_pickaxe.icon);
 assert.notEqual(W.ITEMS.stone_hoe.icon,W.ITEMS.stone_pickaxe.icon);
+
+test("only growing crops and dry soil need farm updates", () => {
+  const g = game();
+  g.initFarming();
+  const ripe = { tx: 0, ty: 0, soil: true, wet: true, crop: "wheat", growth: 3 };
+  const dry = { tx: 1, ty: 0, soil: true, wet: false, dryAge: 0.9, crop: "wheat", growth: 3 };
+  const growing = { tx: 2, ty: 0, crop: "rice", growth: 2.9 };
+  g.farm.set("0,0", ripe).set("1,0", dry).set("2,0", growing);
+  const checked = [];
+  g.advanceFarmDays(0.1, (x, y) => { checked.push([x, y]); return true; });
+  assert.deepEqual(checked, [[50, 10]]);
+  assert.equal(g.farm.get("0,0"), ripe);
+  assert.equal(g.farm.has("1,0"), false);
+  assert.equal(growing.growth, 3);
+  g.advanceFarmDays(0.1, () => assert.fail("mature crops need no light query"));
+});
+
+test("wild rice scans just newly visible columns and never replaces harvested rice", () => {
+  const g = game();
+  g.initFarming();
+  g.world.waterDepthAt = () => 1;
+  let evaluated = 0;
+  g.isWildRiceCandidate = (tx, ty) => { evaluated++; return tx === -13 && ty === 0; };
+  g.discoverWildRice();
+  assert.equal(evaluated, 27 * 19);
+  assert.equal(g.farm.get("-13,0").growth, 3);
+  g.harvestCrop(-13, 0);
+  g.discoverWildRice();
+  assert.equal(evaluated, 27 * 19);
+  g.player.x += W.CONFIG.TILE_SIZE;
+  g.discoverWildRice();
+  assert.equal(evaluated, 28 * 19);
+  g.player.x -= W.CONFIG.TILE_SIZE;
+  g.discoverWildRice();
+  assert.equal(evaluated, 29 * 19);
+  assert.equal(g.farm.has("-13,0"), false);
+});
+
+test("incremental exploration reveals the same circle during movement and teleport", () => {
+  const g = game();
+  const expected = new Set();
+  g.explored = new Set();
+  for (const [x, y, radius] of [[0, 0, 15], [-1, 0, 15], [-2, -1, 15], [50, -40, 15], [50, -40, 18]]) {
+    g.exploredRadius = radius;
+    g.player.x = (x + 0.5) * W.CONFIG.TILE_SIZE;
+    g.player.y = (y + 0.5) * W.CONFIG.TILE_SIZE;
+    g.updateExplored();
+    for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+      if (dx * dx + dy * dy <= radius * radius) expected.add(`${x + dx},${y + dy}`);
+    }
+    assert.deepEqual(g.explored, expected);
+  }
+});
+
 console.log('Farming checks passed, including fertilizer progress, instant tree maturity, no consumption on invalid targets and distinct item art.');

@@ -18,6 +18,7 @@
   const CENTER_Y = VIEW_H / 2;
   const TORCH_LIGHT_RADIUS = VIEW_W * 0.25;
   const TORCH_CORE_RADIUS = TILE * 2.2;
+  const NO_FIXTURES = Object.freeze([]);
 
   // Six-step, low-contrast palettes. A slow noise field chooses a shade
   // per tile, so light and shadow drift organically across the ground
@@ -103,6 +104,7 @@
 
     setWorld(world) {
       this.world = world;
+      this.roofVisibilityIndex = null;
     }
 
     render(player, time, lighting, drops, target, placedObjects, mobs, projectiles, roomIndex = null, giftEffects = [], farm = new Map(), waterEffects = [], portalEffects = [], summoner = null, summonerTarget = null) {
@@ -113,18 +115,15 @@
       const seed = world.seed;
       this.roomIndex = roomIndex;
       this.portalLights = Wilds.portalLightSources(portalEffects);
-      this.viewerRoom = roomIndex?.at(player.tileX, player.tileY) || null;
-      this.buildingTiles = new Map();
-      for (const object of placedObjects || []) {
-        for (const tile of object.tiles || [object]) {
-          const key = `${tile.tx},${tile.ty}`;
-          if (!this.buildingTiles.has(key)) this.buildingTiles.set(key, []);
-          this.buildingTiles.get(key).push(object);
-        }
+      if(this.lantern) this.portalLights.push({x:player.x,y:player.y,radius:6*TILE,strength:.98});
+      if(world.lava) for(const light of world.lava.values()) {
+        if(Math.abs(light.x-player.x)<CENTER_X+light.radius && Math.abs(light.y-player.y)<CENTER_Y+light.radius)
+          this.portalLights.push(light);
       }
-      this.transparentRoofTiles = Wilds.Buildings.transparentRoofs(placedObjects || [], player.tileX, player.tileY);
+      this.viewerRoom = roomIndex?.at(player.tileX, player.tileY) || null;
       const camX = player.x + (player.cameraOffset?.x || 0) - CENTER_X;
       const camY = player.y + (player.cameraOffset?.y || 0) - CENTER_Y;
+      const visibleBuildings = this.prepareBuildings(placedObjects, roomIndex, player, camX, camY);
 
       // These fields make the centre-lock invariant observable in the
       // browser without changing how the frame is drawn.
@@ -223,6 +222,8 @@
 
         for (let col = 0; col < cols; col += 1) {
           const feature = features[rowStart + col];
+          const door=world.entranceAt?.(firstX+col,tileY);
+          if(door) this.drawCaveDoor(Math.round((firstX+col)*TILE-camX),sy,door.to);
           if (feature === FEATURE.NONE) continue;
 
           const tileX = firstX + col;
@@ -234,17 +235,20 @@
             this.drawSilica(sx,sy);
           } else if (feature === FEATURE.COAL) {
             this.drawCoal(tileX, tileY, sx, sy, seed);
+          } else if(feature>=FEATURE.IRON) {
+            const crystal=Wilds.MINERALS[feature-FEATURE.IRON];
+            if(crystal) this.drawVein(sx,sy,crystal);
           }
         }
       }
 
-      const sceneFixtures = [...(placedObjects || []), ...this.naturalFixtures];
+      const sceneFixtures = [...visibleBuildings, ...this.naturalFixtures];
       if (player.isDiving) {
         this.drawDiveBubbles(displayTime);
       }
 
       // Floors are flush with ground; arrows and creatures pass above them.
-      this.drawFloors(placedObjects || [], camX, camY);
+      this.drawFloors(visibleBuildings, camX, camY);
       this.drawGiftEffects(giftEffects,camX,camY);
       this.drawPortals(portalEffects, camX, camY, false);
       if (projectiles && projectiles.length > 0) {
@@ -269,7 +273,7 @@
         this.drawMobsWithOcclusion(mobs, sceneFixtures, camX, camY, displayTime);
       }
 
-      this.drawPlayerWithOcclusion(player, sceneFixtures, camX, camY, displayTime);
+      if(!player.revival) this.drawPlayerWithOcclusion(player, sceneFixtures, camX, camY, displayTime);
 
       // Drawn above the player so a drop created on the player's own
       // tile is still visible on the ground. Ground drops also sit above
@@ -280,11 +284,53 @@
 
       if (summoner) this.drawSummonerEffects(summoner, player, mobs || [], camX, camY);
       // Roofs cover the scene last, including torches, creatures and drops.
-      this.drawRoofs(placedObjects || [], camX, camY);
+      this.drawRoofs(visibleBuildings, camX, camY);
       this.drawWaterEffects(waterEffects,camX,camY);
+      const slash=world.goldSlash;
+      if(slash && time-slash.start<.32) {
+        const c=this.ctx, t=(time-slash.start)/.32;
+        c.save();
+        c.translate(slash.x-camX,slash.y-camY);
+        c.rotate(Math.atan2(slash.dy,slash.dx));
+        c.globalAlpha=1-t;
+        c.fillStyle="#ffbc294d";
+        c.fillRect(TILE/2,-1.5*TILE,5*TILE,3*TILE);
+        c.beginPath();
+        c.rect(TILE/2,-1.5*TILE,5*TILE,3*TILE);
+        c.clip();
+        const edge=TILE*(1.2+4.5*t);
+        for(const [color,width] of [["#ffaf24",7],["#fff6b5",2]]) {
+          c.beginPath();c.moveTo(edge-16,-1.5*TILE);
+          c.quadraticCurveTo(edge+16,0,edge-16,1.5*TILE);
+          c.lineWidth=width;c.strokeStyle=color;c.stroke();
+        }
+        c.restore();
+      }
+      if(this.waterJet) {
+        const jet=this.waterJet, c=this.ctx;
+        c.save();
+        c.globalAlpha=Math.min(1,jet.life*6);
+        c.translate(jet.x-camX,jet.y-camY);
+        c.rotate(Math.atan2(jet.endY-jet.y,jet.endX-jet.x));
+        const len=Math.hypot(jet.endX-jet.x,jet.endY-jet.y);
+        for(let i=0;i<len;i+=1.5) {
+          const wave=Math.sin(i*.25+jet.life*55);
+          c.fillStyle="#46bafa75";
+          c.fillRect(i,wave-2.5,2,5+wave);
+          if(wave>.4) {c.fillStyle="#c6faff";c.fillRect(i,wave-2,2,1);}
+          if(i%9===0) {c.fillStyle="#91deff";c.fillRect(i,5*Math.sin(i+jet.life*21),2,2);}
+        }
+        for(let i=0;i<14;i++) {
+          const r=3+(i*7+jet.life*43)%10;
+          c.fillStyle=i%2?"#c4faff":"#51baff";
+          c.fillRect(len+r*Math.cos(i*4),r*Math.sin(i*4),2,2);
+        }
+        c.restore();
+      }
       } finally {this.ctx=ctx;}
       ctx.drawImage(this.foregroundCanvas,0,0);
-      this.drawSceneLighting(lighting, sceneFixtures, roomIndex, camX, camY, displayTime);
+      this.prepareFixtureLighting(roomIndex, lighting, camX, camY);
+      this.drawSceneLighting(lighting, visibleBuildings, roomIndex, camX, camY, displayTime);
       this.drawPortals(portalEffects, camX, camY, true);
       this.drawPortalUnits(player, mobs || [], camX, camY, displayTime);
 
@@ -297,7 +343,99 @@
       if (summonerTarget) {
         this.drawSummonerTarget(ctx, summonerTarget.x - camX, summonerTarget.y - camY, summonerTarget.valid, TILE / 2);
       }
+      if(!player.revival && player.terrain===TERRAIN.LAVA) {
+        ctx.save();
+        ctx.filter="blur(1.6px)";
+        ctx.drawImage(ctx.canvas,0,0,VIEW_W,VIEW_H);
+        ctx.filter="none";
+        const heat=ctx.createRadialGradient(CENTER_X,CENTER_Y,25,CENTER_X,CENTER_Y,255);
+        heat.addColorStop(0,"#ff7c0012");heat.addColorStop(1,"#df26008c");
+        ctx.fillStyle=heat;ctx.fillRect(0,0,VIEW_W,VIEW_H);
+        for(let i=0;i<22;i++) {
+          const f=(displayTime*2+i*.37)%1;
+          ctx.globalAlpha=1-f;
+          ctx.fillStyle=i%2?"#ff5608":"#ffe461";
+          ctx.fillRect(player.x-camX+Math.sin(i*9+f)*10,player.y-camY+8-f*29,3,8-f*6);
+        }
+        ctx.restore();
+      }
+      if(this.weather==="rain" || this.weather==="storm") {
+        ctx.save();
+        const storm=this.weather==="storm";
+        ctx.strokeStyle=storm?"#b9dfff70":"#c8eaff4a";
+        ctx.lineWidth=.7;ctx.beginPath();
+        for(let i=0;i<(storm?195:95);i++) {
+          const a=(i*173.17+displayTime*42)%VIEW_W;
+          const b=(i*83.71+displayTime*(224+i%7*12))%VIEW_H;
+          ctx.moveTo(a,b);ctx.lineTo(a+1.5,b+(storm?9:6));
+        }
+        ctx.stroke();ctx.restore();
+      }
       this.drawHDProjectiles(projectiles||[],camX,camY,lighting,this.outdoorSources,roomIndex,displayTime);
+    }
+
+    prepareBuildings(source, roomIndex, player, camX, camY) {
+      const indexed = source && !Array.isArray(source);
+      if (indexed) {
+        this.buildingTiles = source;
+      } else {
+        // Standalone renders may supply fixture arrays.
+        this.buildingTiles = new Map();
+        for (const object of source || []) {
+          for (const tile of object.tiles || [object]) {
+            const key = `${tile.tx},${tile.ty}`;
+            if (!this.buildingTiles.has(key)) this.buildingTiles.set(key, []);
+            this.buildingTiles.get(key).push(object);
+          }
+        }
+      }
+
+      const hasRoof = (tx, ty) => this.buildingsAt(tx, ty).some(object => object.type === "roof");
+      const tx = player.tileX, ty = player.tileY;
+      const sameRoofComponent = indexed && roomIndex && this.roofVisibilityIndex === roomIndex &&
+        this.roofVisibilityTiles === source && this.transparentRoofTiles.has(`${tx},${ty}`);
+      if (!sameRoofComponent) {
+        this.transparentRoofTiles = Wilds.Buildings.connectedRoofTiles(hasRoof, tx, ty);
+        this.roofVisibilityIndex = indexed ? roomIndex : null;
+        this.roofVisibilityTiles = indexed ? source : null;
+      }
+      // Keep one extra footprint around the models, including tall scenery below the view.
+      return this.fixturesNearView(camX, camY, TILE * 2);
+    }
+
+    fixturesNearView(camX, camY, margin) {
+      return Wilds.Buildings.fixturesInTiles(this.buildingTiles,
+        Math.floor((camX - margin) / TILE), Math.floor((camY - margin) / TILE),
+        Math.floor((camX + VIEW_W + margin) / TILE), Math.floor((camY + VIEW_H + margin) / TILE));
+    }
+
+    prepareFixtureLighting(roomIndex, lighting, camX, camY) {
+      const rooms = new Map();
+      if (roomIndex?.closedRooms.length) {
+        const bottom = Math.floor((camY + VIEW_H + Wilds.Buildings.WALL_HEIGHT + 1) / TILE);
+        const right = Math.floor((camX + VIEW_W + 1) / TILE);
+        for (let ty = Math.ceil((camY - TILE - 1) / TILE); ty <= bottom; ty++) {
+          for (let tx = Math.ceil((camX - TILE - 1) / TILE); tx <= right; tx++) {
+            const room = roomIndex.at(tx, ty);
+            if (!room?.tiles.has(`${tx},${ty}`)) continue;
+            if (!rooms.has(room)) rooms.set(room, { room, cells: [], torches: [] });
+            rooms.get(room).cells.push({ tx, ty });
+          }
+        }
+      }
+      const outdoor = [];
+      if (rooms.size || lighting?.darkness > 0.02) {
+        const lights = this.fixturesNearView(camX, camY, TORCH_LIGHT_RADIUS + TILE / 2)
+          .filter(object => object.type === "torch" || (object.type === "respawn_stele" && object.active))
+          .sort((a, b) => a.id - b.id);
+        for (const object of lights) {
+          const room = roomIndex?.at(object.tx, object.ty);
+          if (!room) outdoor.push(object);
+          else if (object.type === "torch") rooms.get(room)?.torches.push(object);
+        }
+      }
+      this.outdoorSources = outdoor;
+      this.visibleRoomLighting = [...rooms.values()].sort((a, b) => a.room.id - b.room.id);
     }
 
     drawSummonerTarget(ctx, x, y, valid, radius) {
@@ -530,8 +668,12 @@
 
     drawFarming(farm,camX,camY) {
       const ctx=this.ctx,t=CONFIG.TILE_SIZE;
+      const left = Math.floor((camX - t) / t), top = Math.floor((camY - t) / t);
+      const right = Math.floor((camX + VIEW_W + 1) / t), bottom = Math.floor((camY + VIEW_H + 1) / t);
+      const tileCount = (right - left + 1) * (bottom - top + 1);
+      const visible = (farm.size > tileCount && farm.plotsInTiles?.(left, top, right, bottom)) || farm.values();
       ctx.save();
-      for(const f of farm.values()) {
+      for(const f of visible) {
         const x=Math.round(f.tx*t-camX),y=Math.round(f.ty*t-camY);
         if(x<-t||y<-t||x>CONFIG.VIEW_WIDTH||y>CONFIG.VIEW_HEIGHT)continue;
         if(f.soil) {
@@ -625,7 +767,7 @@
     drawFixedObject(object, camX, camY, time) {
       const x = Math.round(object.tx * TILE - camX), y = Math.round(object.ty * TILE - camY);
       if (object.type === "tree") this.drawTree(object.tx, object.ty, x, y, this.world.seed);
-      else if (["wall", "wood_door", "wood_fence", "fence_gate"].includes(object.type)) this.drawBuilding(object, x, y);
+      else if (["wall", "dungeon_wall", "monster_cage", "wood_door", "wood_fence", "fence_gate"].includes(object.type)) this.drawBuilding(object, x, y);
       else if (object.type === "workbench") this.drawPlacedWorkbench(x, y);
       else if (object.type === "torch") {
         const solid = this.buildingsAt(object.tx, object.ty).find(Wilds.Buildings.isBlocking);
@@ -665,9 +807,20 @@
       const ctx = this.ctx;
       const visible = objects.filter(o => o.type !== "roof" && o.tx * TILE > camX - TILE &&
         o.tx * TILE < camX + VIEW_W + TILE && o.ty * TILE > camY - TILE && o.ty * TILE < camY + VIEW_H + 40);
+      const foregroundTiles = new Map();
+      for (const object of visible) {
+        if (object.type === "wood_floor" || object.type === "driftwood") continue;
+        const key = `${object.tx},${object.ty}`;
+        if (!foregroundTiles.has(key)) foregroundTiles.set(key, []);
+        foregroundTiles.get(key).push(object);
+      }
       this.occlusionGhostCount = 0;
       for (const object of visible) {
-        const occluders = this.occludingFixtures(object, visible);
+        // Trees reach a neighbouring column, and a wall-mounted torch can overlap two rows.
+        const candidates = Wilds.Buildings.fixturesInTiles(foregroundTiles,
+          object.tx - 1, object.ty + 1, object.tx + 1, object.ty + 2);
+        if (!candidates.length) continue;
+        const occluders = this.occludingFixtures(object, candidates);
         if (!occluders.length) continue;
         // Intersect actual model pixels on two reusable offscreen canvases.
         // This reveals only the hidden portion, never a full double image.
@@ -696,18 +849,13 @@
 
     drawPlacementPreview(target, camX, camY, time) {
       const ctx = this.ctx, object = target.object;
-      const previous = this.buildingTiles;
       // Temporary occupancy gives doors/fences their real expected orientation.
-      this.buildingTiles = new Map(previous);
-      for (const tile of object.tiles) {
-        const key = `${tile.tx},${tile.ty}`;
-        this.buildingTiles.set(key, [...(previous.get(key) || []), object]);
-      }
+      this.previewFixture = object;
       try {
         ctx.save(); ctx.globalAlpha = target.valid ? 0.42 : 0.22;
         this.drawFixedObject(object, camX, camY, time);
         ctx.restore();
-      } finally { this.buildingTiles = previous; }
+      } finally { this.previewFixture = null; }
       ctx.save(); ctx.lineWidth = 1;
       const color = target.valid ? "#a7efd1" : "#f18b7e";
       ctx.strokeStyle = color; ctx.fillStyle = target.valid ? "rgba(128,238,190,0.09)" : "rgba(241,112,96,0.13)";
@@ -724,7 +872,11 @@
     }
 
     buildingsAt(tx, ty) {
-      return this.buildingTiles?.get(`${tx},${ty}`) || [];
+      const occupants = this.buildingTiles?.get(`${tx},${ty}`);
+      const objects = !occupants ? NO_FIXTURES : Array.isArray(occupants) ? occupants
+        : occupants[Symbol.iterator] ? [...occupants] : [occupants];
+      const preview = this.previewFixture;
+      return preview?.tiles.some(tile => tile.tx === tx && tile.ty === ty) ? [...objects, preview] : objects;
     }
 
     drawFloors(objects, camX, camY) {
@@ -732,6 +884,17 @@
       for (const o of objects) {
         if (o.type !== "wood_floor" && o.type !== "driftwood") continue;
         const x = Math.round(o.tx * TILE - camX), y = Math.round(o.ty * TILE - camY);
+        if (x >= VIEW_W || y >= VIEW_H || x <= -TILE || y <= -TILE) continue;
+        if(o.itemId==="marble_floor") {
+          ctx.save();ctx.translate(x,y);
+          if((o.tx+o.ty)%2) {ctx.translate(TILE,0);ctx.scale(-1,1);}
+          ctx.fillStyle="#939ea4";ctx.fillRect(0,0,TILE,TILE);
+          ctx.fillStyle="#efefe7";ctx.fillRect(0,0,19,19);
+          ctx.fillStyle="#fffef8";ctx.fillRect(0,0,19,1);ctx.fillRect(0,0,1,19);
+          ctx.strokeStyle="#bec9cd";ctx.beginPath();ctx.moveTo(0,15);ctx.lineTo(8,10);
+          ctx.lineTo(10,5);ctx.lineTo(18,0);ctx.moveTo(8,10);ctx.lineTo(14,12);ctx.lineTo(19,8);
+          ctx.stroke();ctx.restore();continue;
+        }
         if (o.type === "driftwood") {
           ctx.fillStyle="#5a3c28";ctx.fillRect(x,y,TILE,TILE);
           for(let col=0;col<4;col++) {ctx.fillStyle=col%2?"#a67e50":"#bd9765";ctx.fillRect(x+col*5+1,y,4,TILE);}
@@ -750,6 +913,30 @@
 
     drawBuilding(object, x, y) {
       const ctx = this.ctx, B = Wilds.Buildings;
+      if(object.type==="monster_cage") {
+        ctx.fillStyle="#191527";ctx.fillRect(x+1,y-4,18,23);
+        ctx.fillStyle="#ab43ef";ctx.fillRect(x+5,y+2,10,10);
+        ctx.fillStyle="#ffe395";ctx.fillRect(x+7,y+4,6,5);
+        ctx.fillStyle="#82778f";
+        for(let i=2;i<20;i+=5)ctx.fillRect(x+i,y-3,2,21);
+        for(const j of [-4,0,15])ctx.fillRect(x+1,y+j,18,2);
+        return;
+      }
+      if(object.type==="dungeon_wall") {
+        const top=y-B.WALL_HEIGHT;
+        ctx.fillStyle="#211d30";ctx.fillRect(x,top,TILE,TILE+B.WALL_HEIGHT);
+        ctx.fillStyle="#554963";ctx.fillRect(x+1,top+1,18,16);
+        ctx.fillStyle="#827387";ctx.fillRect(x+2,top+1,16,2);
+        for(let j=0;j<3;j++) {
+          ctx.fillStyle=j%2?"#443850":"#51455b";
+          ctx.fillRect(x+1,y+1+j*6,18,5);
+          ctx.fillStyle="#201b29";ctx.fillRect(x+(j%2?5:13),y+j*6,1,6);
+        }
+        ctx.strokeStyle="#bf955d";ctx.beginPath();
+        ctx.moveTo(x+10,top+4);ctx.lineTo(x+14,top+10);ctx.lineTo(x+10,top+14);
+        ctx.lineTo(x+6,top+10);ctx.closePath();ctx.stroke();
+        return;
+      }
       if (object.type === "wall") {
         const h = B.WALL_HEIGHT;
         // Square cap and equal side treatment: no directional wall variants.
@@ -808,7 +995,11 @@
 
     drawRoofs(objects, camX, camY) {
       const ctx = this.ctx, h = Wilds.Buildings.WALL_HEIGHT;
-      const roofs = objects.filter(o => o.type === "roof").sort((a, b) => a.ty - b.ty || a.tx - b.tx);
+      const roofs = objects.filter(o => {
+        if (o.type !== "roof") return false;
+        const x = Math.round(o.tx * TILE - camX), y = Math.round(o.ty * TILE - camY) - h;
+        return x < VIEW_W && y < VIEW_H && x > -TILE && y > -TILE;
+      }).sort((a, b) => a.ty - b.ty || a.tx - b.tx);
       // Opaque roofs first so an adjacent opaque edge cannot cover a faded room.
       for (const transparent of [false, true]) {
         for (const o of roofs) {
@@ -1341,11 +1532,11 @@
         this.ctx=hd;this.drawProjectiles(visible,camX,camY,true);
         // Lighting stays at 480×300; apply it only to the bullet pixels.
         this.ctx=light;this.drawLighting(lighting,outdoorSources,camX,camY,time,this.portalLightsFor(null,roomIndex));
-        for(const room of roomIndex?.closedRooms||[]) {
+        for(const { room, cells, torches } of this.visibleRoomLighting) {
           light.save();light.beginPath();
-          for(const cell of room.cells)light.rect(Math.round(cell.tx*TILE-camX),Math.round(cell.ty*TILE-camY-Wilds.Buildings.WALL_HEIGHT),TILE,TILE+Wilds.Buildings.WALL_HEIGHT);
+          for(const cell of cells)light.rect(Math.round(cell.tx*TILE-camX),Math.round(cell.ty*TILE-camY-Wilds.Buildings.WALL_HEIGHT),TILE,TILE+Wilds.Buildings.WALL_HEIGHT);
           light.clip();light.clearRect(0,0,VIEW_W,VIEW_H);
-          this.drawLighting({darkness:.72,warm:0},roomIndex.torchesFor(room),camX,camY,time,this.portalLightsFor(room,roomIndex));
+          this.drawLighting({darkness:.72,warm:0},torches,camX,camY,time,this.portalLightsFor(room,roomIndex));
           light.restore();
         }
       } finally {this.ctx=original;}
@@ -1454,8 +1645,7 @@
     // -------------------------------------------------------------------
     drawSceneLighting(lighting, objects, roomIndex, camX, camY, time) {
       const original = this.ctx;
-      const outdoor = objects.filter(o => !roomIndex?.at(o.tx, o.ty));
-      this.outdoorSources = outdoor;
+      const outdoor = this.outdoorSources;
       const portals = this.portalLightsFor(null,roomIndex);
       if (lighting.warm > 0.001) {
         if (!this.unlitSceneCanvas) { this.unlitSceneCanvas=document.createElement("canvas");this.unlitSceneCanvas.width=VIEW_W;this.unlitSceneCanvas.height=VIEW_H; }
@@ -1484,10 +1674,7 @@
       const outdoor=this.boundaryOutdoorCanvas.getContext("2d");
       outdoor.clearRect(0,0,VIEW_W,VIEW_H);outdoor.drawImage(ctx.canvas,0,0,VIEW_W,VIEW_H);
 
-      for (const room of roomIndex.closedRooms) {
-        const cells = room.cells.filter(tile => tile.tx * TILE >= camX - TILE && tile.tx * TILE <= camX + VIEW_W &&
-          tile.ty * TILE >= camY - TILE && tile.ty * TILE <= camY + VIEW_H + h);
-        if (!cells.length) continue;
+      for (const { room, cells, torches } of this.visibleRoomLighting) {
         ctx.save(); ctx.beginPath();
         for (const tile of cells) ctx.rect(Math.round(tile.tx * TILE - camX), Math.round(tile.ty * TILE - camY - h), TILE, TILE + h);
         ctx.clip();
@@ -1495,16 +1682,16 @@
         // The clip also prevents room lamps and their warm glow escaping outside.
         if (maskOnly) ctx.clearRect(0,0,VIEW_W,VIEW_H);
         else ctx.drawImage(this.unlitSceneCanvas, 0, 0,VIEW_W,VIEW_H);
-        this.drawLighting({ darkness: 0.72, warm: 0 }, roomIndex.torchesFor(room), camX, camY, time, this.portalLightsFor(room,roomIndex));
+        this.drawLighting({ darkness: 0.72, warm: 0 }, torches, camX, camY, time, this.portalLightsFor(room,roomIndex));
         ctx.restore();
       }
       // Region membership includes the perimeter, but its visible wall/door
       // models retain outdoor illumination. Restore only their actual pixels.
-      const boundaries=new Set();
-      for(const room of roomIndex.closedRooms) for(const tile of room.surfaceCells) {
-        if(room.tiles.has(`${tile.tx},${tile.ty}`))continue;
-        for(const object of this.buildingsAt(tile.tx,tile.ty)) if(Wilds.Buildings.isBlocking(object))boundaries.add(object);
-      }
+      const boundaries = objects.filter(object => Wilds.Buildings.isBlocking(object) &&
+        (object.tiles || [object]).some(tile => {
+          const room = roomIndex.at(tile.tx, tile.ty);
+          return room && !room.tiles.has(`${tile.tx},${tile.ty}`);
+        }));
       const restore=this.boundaryRestoreCanvas.getContext("2d");restore.clearRect(0,0,VIEW_W,VIEW_H);
       try {this.ctx=restore;for(const object of boundaries)this.drawFixedObject(object,camX,camY,time);}
       finally {this.ctx=ctx;}
@@ -1634,12 +1821,67 @@
     // Terrain tile painting. Uses three per-tile hashes for deterministic
     // variation so light/shadow, blades, cracks and flowers drift smoothly.
     // -------------------------------------------------------------------
+    drawCaveDoor(x,y,to) {
+      const c=this.ctx;
+      c.save();
+      c.translate(x,y);
+      c.fillStyle="#292633"; c.fillRect(1,8,18,11); c.fillRect(4,4,12,5); c.fillRect(7,2,6,3);
+      c.fillStyle="#938678";
+      for(const [a,b] of [[2,9],[4,5],[8,3],[13,5],[15,9],[1,14],[16,14]]) {
+        c.fillRect(a,b,3,4);
+        c.fillStyle="#d7bc92"; c.fillRect(a,b,3,1); c.fillStyle="#938678";
+      }
+      c.fillStyle="#0d0d19"; c.fillRect(5,10,10,8); c.fillRect(7,7,6,5);
+      c.fillStyle="#665446"; c.fillRect(5,17,10,1);
+      c.font="bold 9px monospace"; c.fillStyle="#ffe887"; c.fillText(String(to),7,16);
+      c.restore();
+    }
+
+    drawVein(x,y,crystal) {
+      const c=this.ctx;
+      this.veinPaths ??= new Map();
+      if(!this.veinPaths.has(crystal.id)) this.veinPaths.set(crystal.id,crystal.cut.map(d=>new Path2D(d)));
+      const [shape,facet]=this.veinPaths.get(crystal.id);
+      const full=crystal.id==="obsidian";
+      c.save();
+      c.translate(x+(full?0:2),y+(full?0:2));
+      if(full) c.scale(TILE/16,TILE/16);
+      c.fillStyle=crystal.color;
+      c.fill(shape);
+      c.strokeStyle="#171427";c.stroke(shape);
+      c.fillStyle=full?"#7450ac":"#eefaffaa";c.fill(facet);
+      c.restore();
+    }
+
     drawTile(type, feature, dug, tileX, tileY, sx, sy, seed, time, col, row, cols, rows, types) {
       const ctx = this.ctx;
       const h0 = hash2(tileX, tileY, seed ^ 0x7a3c1f65);
       const h1 = hash2(tileX, tileY, seed ^ 0x19b7d4c3);
       const h2 = hash2(tileX, tileY, seed ^ 0x5d2e8a11);
 
+      if(type===TERRAIN.BEDROCK) {
+        ctx.fillStyle="#060609";ctx.fillRect(sx,sy,TILE,TILE);
+        for(let i=0;i<4;i++) {
+          const a=sx+i%2*10,b=sy+Math.floor(i/2)*10;
+          ctx.fillStyle=["#14141b","#101118","#181820"][Math.floor((h0+i*h1)%1*3)];
+          ctx.fillRect(a+1,b,9,8);
+          ctx.fillStyle="#292933";ctx.fillRect(a+2,b,6,1);
+          ctx.fillStyle="#090a10";ctx.fillRect(a+6,b+5,4,3);
+        }
+        return;
+      }
+      if(type===TERRAIN.LAVA) {
+        ctx.fillStyle="#ff7f19"; ctx.fillRect(sx,sy,TILE,TILE);
+        for(let i=0;i<9;i++) {
+          const a=sx+(i%3)*7,b=sy+Math.floor(i/3)*7;
+          const heat=Math.sin(time*2+h0*6+i*2);
+          ctx.fillStyle=heat>.7?"#ffcb39":heat<-.5?"#b33217":"#eb5015";
+          ctx.fillRect(a,b,6,5);
+          ctx.fillStyle=heat>.2?"#ffed75":"#ff9f28";
+          ctx.fillRect(a+2,b+5,4,1);
+        }
+        return;
+      }
       if (type === TERRAIN.OCEAN) {
         const shade = this.macroShade(tileX, tileY, seed ^ 0x41b7e2d9, OCEAN_BASES.length);
         const shallow = this.world.waterDepthAt?.(tileX,tileY) === 1;
@@ -1743,6 +1985,7 @@
         ctx.fillRect(sx + 15, sy + 12, 1, 2);
       }
 
+      if(this.world.depth) {ctx.fillStyle="#100e225e";ctx.fillRect(sx,sy,TILE,TILE);}
       if (dug) this.drawDugMark(TERRAIN.ROCK, sx, sy, tileX, tileY, seed);
 
       // Occasional boulders give large stone fields a sense of scale.
@@ -2038,6 +2281,8 @@
     drawDrops(drops, camX, camY, time) {
       const ctx = this.ctx;
       const halos = {
+        ancient_gem: "rgba(161, 71, 255, 0.42)",
+        revival_armor: "rgba(255, 212, 116, 0.32)",
         coal: "rgba(77, 130, 136, 0.22)",
         wood: "rgba(182, 118, 52, 0.24)",
         dirt: "rgba(146, 97, 50, 0.24)",
@@ -2075,11 +2320,16 @@
         ctx.ellipse(sx, sy + 5, 5, 1.6, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = "rgba(236, 208, 139, 0.9)";
+        ctx.fillStyle = drop.itemId === "ancient_gem" ? "#e7c6ff" : "rgba(236, 208, 139, 0.9)";
         ctx.fillRect(sx - 6, sy - 10 + bob, 2, 2);
 
         ctx.save();
         ctx.translate(sx, sy + bob);
+        if (drop.itemId === "ancient_gem") {
+          // A visual bloom only. The crystal is not a world light source.
+          ctx.shadowColor = "#a646ff";
+          ctx.shadowBlur = 5 + bob;
+        }
         ctx.scale(2, 2);
         this.drawDropIcon(drop.itemId, 0, 0);
         ctx.restore();
@@ -2200,7 +2450,7 @@
       const ctx = this.ctx;
       const definition = globalThis.Wilds && Wilds.ITEMS ? Wilds.ITEMS[itemId] : null;
 
-      if(["sapling","wheat_seed","rice_seed","wheat","rice","wood_bowl","bread","raw_rice","cooked_rice"].includes(itemId)) {
+      if(definition?.caveIcon || ["sapling","wheat_seed","rice_seed","wheat","rice","wood_bowl","bread","raw_rice","cooked_rice"].includes(itemId)) {
         this.farmIconImages ||= new Map();
         if(!this.farmIconImages.has(itemId)) {
           const icon=new Image();icon.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(definition.icon.replace("<svg ",'<svg xmlns="http://www.w3.org/2000/svg" '));
@@ -2444,7 +2694,7 @@
       ctx.fillStyle = "rgba(5, 12, 8, 0.58)";
       ctx.fillRect(sx + 4, sy + 3, barWidth, 2);
       ctx.fillStyle = "#e9cf86";
-      ctx.fillRect(sx + 4, sy + 3, Math.max(1, Math.round(barWidth * progress)), 2);
+      ctx.fillRect(sx + 4, sy + 3, Math.round(barWidth * progress), 2);
     }
 
     drawDiveBubbles(time) {

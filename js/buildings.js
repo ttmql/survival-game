@@ -7,19 +7,41 @@
   const WALL_HEIGHT = 18;
   const FENCE_HEIGHT = 11;
   const ROOF_INTERIOR_ALPHA = 0.04;
-  const WOODEN_FIXTURES = new Set(["driftwood", "workbench", "torch", "bed", "storage_chest", "wood_floor", "wood_door", "wood_fence", "fence_gate"]);
-  const miningTool = (type) => WOODEN_FIXTURES.has(type) ? "axe" : "pickaxe";
-  const height = (object) => ({ wall: WALL_HEIGHT, wood_door: WALL_HEIGHT,
-    wood_fence: FENCE_HEIGHT, fence_gate: FENCE_HEIGHT, stele: 15,
-    respawn_stele: 7, furnace: 5, workbench: 0, storage_chest: 0, bed: 0, tree: 12 }[object.type] ?? 0);
-  const PASSABLE = new Set(["torch", "wood_floor", "driftwood", "roof"]);
-  const isBlocking = (object) => !PASSABLE.has(object.type);
-  const isDoor = (object) => object.type === "wood_door" || object.type === "fence_gate";
-  const priority = (object) => isBlocking(object) ? 0 : ({ roof: 1, torch: 2, wood_floor: 3, driftwood: 3 }[object.type] ?? 4);
+  const TORCH_RADIUS = Wilds.CONFIG.VIEW_WIDTH * 0.25;
+  const STELE_RADIUS = 42;
+  const LIGHT_BUCKET_SIZE = 8 * T;
+  const WALL_CONNECTIONS = ["wall", "dungeon_wall", "wood_door"];
+  const FENCE_CONNECTIONS = ["wood_fence", "fence_gate"];
+  const FIXTURES = {
+    wall: { height: WALL_HEIGHT },
+    dungeon_wall: { height: WALL_HEIGHT },
+    monster_cage: { height: 5 },
+    wood_door: { height: WALL_HEIGHT, miningTool: "axe", door: true, connectsTo: WALL_CONNECTIONS },
+    wood_fence: { height: FENCE_HEIGHT, miningTool: "axe", fence: true, connectsTo: FENCE_CONNECTIONS },
+    fence_gate: { height: FENCE_HEIGHT, miningTool: "axe", door: true, connectsTo: FENCE_CONNECTIONS },
+    roof: { priority: 1 },
+    torch: { priority: 2, miningTool: "axe" },
+    wood_floor: { priority: 3, miningTool: "axe", placement: "land" },
+    driftwood: { priority: 3, miningTool: "axe", placement: "water", waterSupport: true },
+    workbench: { miningTool: "axe", interact: "openWorkbench" },
+    bed: { miningTool: "axe", interact: "trySleep" },
+    storage_chest: { miningTool: "axe", interact: "openStorage", storageSlots: 32 },
+    furnace: { height: 5, interact: "openFurnace", usesFuel: true },
+    stele: { height: 15, interact: "openStele" },
+    respawn_stele: { height: 7, interact: "activateRespawnStele" },
+    tree: { height: 12 },
+  };
+  const DEFAULT_FIXTURE = Object.freeze({});
+  const rule = type => Object.hasOwn(FIXTURES, type) ? FIXTURES[type] : DEFAULT_FIXTURE;
+  const miningTool = type => rule(type).miningTool ?? "pickaxe";
+  const height = object => rule(object.type).height ?? 0;
+  const priority = object => rule(object.type).priority ?? 0;
+  const isBlocking = object => priority(object) === 0;
+  const isDoor = object => rule(object.type).door === true;
   const key = (object) => `${object.tx},${object.ty}` + (isBlocking(object) ? "" : `:${object.type}`);
 
   function connections(object, at) {
-    const family = object.type === "wood_door" ? ["wall", "wood_door"] : ["wood_fence", "fence_gate"];
+    const family = rule(object.type).connectsTo ?? FENCE_CONNECTIONS;
     const has = (dx, dy) => at(object.tx + dx, object.ty + dy).some(o => family.includes(o.type));
     return { left: has(-1, 0), right: has(1, 0), up: has(0, -1), down: has(0, 1) };
   }
@@ -41,7 +63,7 @@
         ? [[x + (near ? 0 : T - 2), y, 2, T]]
         : [[x, y + (near ? 0 : T - 2), T, 2]];
     }
-    if (object.type === "wood_fence") {
+    if (rule(object.type).fence) {
       const c = connections(object, at);
       const result = [[x + 8, y + 8, 4, 4]];
       if (c.left) result.push([x, y + 9, 10, 2]);
@@ -55,14 +77,32 @@
 
   function transparentRoofs(objects, tx, ty) {
     const roofs = new Set(objects.filter(o => o.type === "roof").map(o => `${o.tx},${o.ty}`));
+    return connectedRoofTiles((x, y) => roofs.has(`${x},${y}`), tx, ty);
+  }
+
+  function connectedRoofTiles(hasRoof, tx, ty) {
     const visible = new Set(), pending = [[tx, ty]];
     while (pending.length) {
       const [x, y] = pending.pop(), k = `${x},${y}`;
-      if (!roofs.has(k) || visible.has(k)) continue;
+      if (visible.has(k) || !hasRoof(x, y)) continue;
       visible.add(k);
       pending.push([x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]);
     }
     return visible;
+  }
+
+  function fixturesInTiles(index, left, top, right, bottom) {
+    const fixtures = new Set();
+    for (let ty = top; ty <= bottom; ty++) {
+      for (let tx = left; tx <= right; tx++) {
+        const occupants = index.get(`${tx},${ty}`);
+        if (!occupants) continue;
+        if (occupants[Symbol.iterator]) {
+          for (const object of occupants) fixtures.add(object);
+        } else fixtures.add(occupants);
+      }
+    }
+    return [...fixtures];
   }
   // Flood only roofed, unblocked cells: encountering any unroofed opening
   // makes the entire connected interior open. Work is bounded by roof count.
@@ -70,12 +110,19 @@
     constructor(objects, boundary) {
       this.byTile = new Map();
       this.closedRooms = [];
+      this.lightBuckets = new Map();
+      const boundaryCache = new Map();
+      const isBoundary = (tx, ty) => {
+        const key = `${tx},${ty}`;
+        if (!boundaryCache.has(key)) boundaryCache.set(key, boundary(tx, ty));
+        return boundaryCache.get(key);
+      };
       const roofs = new Set(objects.filter(o => o.type === "roof").map(o => `${o.tx},${o.ty}`));
       const visited = new Set();
       for (const start of roofs) {
         if (visited.has(start)) continue;
         const [sx, sy] = start.split(",").map(Number);
-        if (boundary(sx, sy)) { visited.add(start); continue; }
+        if (isBoundary(sx, sy)) { visited.add(start); continue; }
         const pending = [[sx, sy]], cells = [], tiles = new Set();
         let closed = true;
         while (pending.length) {
@@ -83,7 +130,7 @@
           if (visited.has(k)) continue;
           visited.add(k); tiles.add(k); cells.push({ tx: x, ty: y });
           for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
-            if (boundary(nx, ny)) continue;
+            if (isBoundary(nx, ny)) continue;
             if (!roofs.has(`${nx},${ny}`)) closed = false;
             else if (!visited.has(`${nx},${ny}`)) pending.push([nx, ny]);
           }
@@ -100,21 +147,62 @@
         room.surfaceCells = room.cells.slice();
         for (const cell of room.cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const tx = cell.tx + dx, ty = cell.ty + dy, key = `${tx},${ty}`;
-          if (boundary(tx, ty) && !this.byTile.has(key)) {
+          if (isBoundary(tx, ty) && !this.byTile.has(key)) {
             this.byTile.set(key, room); room.surfaceCells.push({ tx, ty });
           }
         }
+        const bounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+        for (const tile of room.surfaceCells) {
+          const x = (tile.tx + 0.5) * T, y = (tile.ty + 0.5) * T;
+          bounds.left = Math.min(bounds.left, x);
+          bounds.top = Math.min(bounds.top, y);
+          bounds.right = Math.max(bounds.right, x);
+          bounds.bottom = Math.max(bounds.bottom, y);
+        }
+        room.bounds = bounds;
       }
-      this.torches = objects.filter(o => o.type === "torch");
+      for (const object of objects) this.updateLightFixture(object, true);
       this.boundary = boundary;
     }
 
     at(tx, ty) { return this.byTile.get(`${tx},${ty}`) || null; }
 
-    torchesFor(room) {
-      return room.torches || (room.torches = this.torches.filter(torch => this.at(torch.tx, torch.ty) === room));
+    updateLightFixture(object, added) {
+      if (object.type !== "torch" && object.type !== "respawn_stele") return;
+      const x = (object.tx + 0.5) * T, y = (object.ty + 0.5) * T;
+      const key = `${Math.floor(x / LIGHT_BUCKET_SIZE)},${Math.floor(y / LIGHT_BUCKET_SIZE)}`;
+      const bucket = this.lightBuckets.get(key);
+      if (!added) {
+        if (bucket?.delete(object) && !bucket.size) this.lightBuckets.delete(key);
+        return;
+      }
+      const room = this.at(object.tx, object.ty);
+      const isTorch = object.type === "torch";
+      if (room && !isTorch) return;
+      const lights = bucket || new Map();
+      lights.set(object, { x, y, room, isTorch, radiusSquared: (isTorch ? TORCH_RADIUS : STELE_RADIUS) ** 2 });
+      if (!bucket) this.lightBuckets.set(key, lights);
+    }
+
+    hasStaticLightAt(x, y, room) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      const radius = Math.max(TORCH_RADIUS, STELE_RADIUS);
+      const right = Math.floor((x + radius) / LIGHT_BUCKET_SIZE);
+      const bottom = Math.floor((y + radius) / LIGHT_BUCKET_SIZE);
+      for (let by = Math.floor((y - radius) / LIGHT_BUCKET_SIZE); by <= bottom; by++) {
+        for (let bx = Math.floor((x - radius) / LIGHT_BUCKET_SIZE); bx <= right; bx++) {
+          const bucket = this.lightBuckets.get(`${bx},${by}`);
+          if (!bucket) continue;
+          for (const [object, light] of bucket) {
+            if (light.room !== room || (!light.isTorch && !object.active)) continue;
+            const dx = x - light.x, dy = y - light.y;
+            if (dx * dx + dy * dy < light.radiusSquared) return true;
+          }
+        }
+      }
+      return false;
     }
   }
 
-  Wilds.Buildings = { WALL_HEIGHT, FENCE_HEIGHT, ROOF_INTERIOR_ALPHA, height, miningTool, isBlocking, isDoor, priority, key, connections, doorPose, rectangles, transparentRoofs, RoomIndex };
+  Wilds.Buildings = { WALL_HEIGHT, FENCE_HEIGHT, ROOF_INTERIOR_ALPHA, rule, height, miningTool, isBlocking, isDoor, priority, key, connections, doorPose, rectangles, transparentRoofs, connectedRoofTiles, fixturesInTiles, RoomIndex };
 })();

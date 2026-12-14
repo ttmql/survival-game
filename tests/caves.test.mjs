@@ -1,0 +1,313 @@
+import {readFileSync} from "node:fs";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+const ctx=vm.createContext({console,Math,performance,document:{readyState:"loading",addEventListener(){}}});
+for(const name of ["config","world","buildings","time","player","inventory","caves","game"]) {
+  const src=readFileSync(new URL("../js/"+name+".js",import.meta.url),"utf8");
+  vm.runInContext(src.replace("  function boot() {","  globalThis.TestGame=Game; function boot() {"),ctx);
+}
+const {Wilds:W,TestGame:Game}=ctx;
+const {TERRAIN:T,FEATURE:F,ITEMS}=W;
+const neighbours=[[0,1],[0,-1],[1,0],[-1,0]];
+for(let depth=1;depth<=3;depth++) {
+  const counts=[0,0,0,0];
+  let barriers=0;
+  for(let seed=1;seed<=100;seed++) {
+    const w=W.Caves.generate(seed,depth);
+    assert.ok(w.length>=72 && w.length<=240);
+    assert.equal(w.entrance.to,depth-1);
+    counts[w.doors.size-1]++;
+    const seen=new Set(["0,0"]), queue=[[0,0]];
+    let rock=0,ores=0,water=0;
+    for(const [x,y] of queue) {
+      const terrain=w.terrainAt(x,y),f=w.featureAt(x,y);
+      if(terrain===T.ROCK && !w.entranceAt(x,y)) rock++;
+      if(terrain===T.OCEAN) water++;
+      if(f!==F.NONE) {
+        ores++;
+        assert.equal(W.featureBlocksMovement(f),false);
+        assert.ok(neighbours.some(([dx,dy])=>w.featureAt(x+dx,y+dy)===f));
+        if(f!==F.COAL) assert.ok(W.MINERALS.find(m=>m.feature===f).weights[depth-1]>0);
+      }
+      for(const [dx,dy] of neighbours) {
+        const a=x+dx,b=y+dy,k=a+","+b;
+        if(seen.has(k)||w.terrainAt(a,b)===T.BEDROCK) continue;
+        seen.add(k); queue.push([a,b]);
+      }
+    }
+    assert.ok(water);
+    for(const {tx,ty} of w.doors.values()) {
+      assert.ok([1,-1].some(d=>w.terrainAt(tx+d,ty)===T.BEDROCK));
+      assert.ok([1,-1].some(d=>w.terrainAt(tx,ty+d)===T.BEDROCK));
+    }
+    for(const l of w.lava.values()) for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++)
+      assert.notEqual(w.terrainAt(Math.floor(l.x/20)+dx,Math.floor(l.y/20)+dy),T.OCEAN);
+    assert.ok(depth===3?w.oreBase>=rock:w.oreBase===rock);
+    const target=Math.round(w.oreBase*[0,.028,.042,.0504][depth]);
+    assert.ok(ores===target || ores===target-1);
+    const dry=new Set(["0,0"]), path=[[0,0]];
+    for(const [x,y] of path) for(const [dx,dy] of neighbours) {
+      const a=x+dx,b=y+dy,k=a+","+b;
+      if(dry.has(k)||w.terrainAt(a,b)!==T.ROCK) continue;
+      dry.add(k);path.push([a,b]);
+    }
+    if(!dry.has(w.farEnd.join(","))) barriers++;
+    for(const k of w.doors.keys()) assert.ok(dry.has(k));
+    if(depth===1) assert.equal(w.lava.size,0);
+    else {
+      const l=[...w.lava.values()][0], x=Math.floor(l.x/20),y=Math.floor(l.y/20);
+      assert.ok(w.quench(x,y));
+      assert.equal(w.featureAt(x,y),F.OBSIDIAN);
+      assert.equal(w.terrainAt(x,y),T.ROCK);
+      assert.equal(w.quench(x,y),false);
+    }
+  }
+  assert.ok(depth===3?barriers===100:!barriers);
+  if(depth===3) assert.equal(counts[0],100);
+  console.log("Caves",depth,"child counts",counts,"barriers",barriers);
+}
+
+const g=Object.create(Game.prototype);
+Object.assign(g,{inventory:new W.Inventory(),gameMode:"survival",selectedSlot:{area:"equipment",index:0},
+  world:{depth:2,featureAt:()=>F.IRON,terrainAt:()=>T.ROCK,isDug:()=>false,removeFeatureAt(){},markDug(){}},
+  player:{tileX:0,tileY:0,x:10,y:10},placedObjects:new Map(),placedObjectTiles:new Map(),mobs:[],
+  clock:new W.GameClock(),renderInventory(){},syncHeldStats(){},cancelMining(){},pointerInside:true,
+  getPointerWorldPosition:()=>({x:50,y:10}),drops:[],dropSequence:0,holyGunTime:0});
+g.initFarming();
+const equip=(itemId,index=0)=>g.inventory.equipment[index]={itemId,count:1,durability:ITEMS[itemId].maxDurability};
+for(const [feature,min] of [[F.IRON,2],[F.SULFUR,2],[F.GOLD,3],[F.OBSIDIAN,6]]) {
+  g.world.featureAt=()=>feature;
+  for(const [i,metal] of ["wood","stone","iron","gold","platinum","diamond"].entries()) {
+    equip(metal+"_pickaxe");
+    assert.equal(!g.miningTargetAt(1,0).locked,i+1>=min);
+  }
+}
+g.world.featureAt=()=>F.NONE;
+g.world.terrainAt=()=>T.OCEAN;
+assert.equal(g.miningTargetAt(1,0).kind,"rock");
+g.world.terrainAt=()=>T.ROCK;
+const gold=equip("gold_pickaxe");
+g.useMiningSkill(g.getEquippedSkills()[0]);
+assert.equal(g.drops.length,9);
+assert.equal(gold.durability,ITEMS.gold_pickaxe.maxDurability-5);
+assert.equal(g.holyGunRemaining(gold),10);
+g.useMiningSkill(g.getEquippedSkills()[0]);
+assert.equal(g.drops.length,9);
+const lamp=equip("lantern",1);
+assert.equal(g.hasLantern(),false);
+g.inventory.swap({area:"equipment",index:1},{area:"accessories",index:0});
+g.updateAccessories(300);
+assert.equal(lamp.durability,600);
+assert.equal(g.isPositionLit(90,10),true);
+g.updateAccessories(600);
+assert.equal(g.hasLantern(),false);
+assert.equal(g.isPositionLit(90,10),false);
+g.farm.set("1,0",{tx:1,ty:0,soil:true,wet:false});
+g.mobs=[{x:50,y:10,health:100},{x:110,y:10,health:100}];
+g.damageMob=(m,d)=>m.health-=d;
+g.world.featureAt=x=>x===4?F.BEDROCK:F.NONE;
+const cooled=[];
+g.world.quench=(x,y)=>cooled.push(x);
+g.sprayWater({x:200,y:10});
+assert.ok(g.farm.get("1,0").wet);
+assert.deepEqual(cooled,[0,1,2,3]);
+assert.deepEqual(g.mobs.map(m=>m.health),[90,100]);
+console.log("Mining, tiers, gold cooldown, lantern, water jet and blocking passed");
+
+const tree=new W.Caves.CaveTree(g);
+const makeNode=(parent,tag)=>{
+  const node={parent,depth:parent.depth+1,children:new Map(),state:{activeRespawnSteles:new Set([{tag}])}};
+  parent.children.set(tag,node);tree.nodes.push(node);return node;
+};
+const surface=tree.current;
+surface.state={activeRespawnSteles:new Set([{tag:"surface"}])};
+const a=makeNode(surface,"a"),b=makeNode(a,"b"),c=makeNode(b,"c");
+const d=makeNode(surface,"d"),e=makeNode(d,"e"),f=makeNode(e,"f");
+g.activeRespawnSteles=new Set();
+tree.current=c;
+assert.equal(tree.respawn().tag,"b");
+b.state.activeRespawnSteles.clear();
+assert.equal(tree.respawn().tag,"a");
+a.state.activeRespawnSteles.clear();
+assert.equal(tree.respawn().tag,"surface");
+surface.state.activeRespawnSteles.clear();
+tree.current=a;
+assert.equal(tree.respawn().tag,"c");
+tree.current=b;
+assert.equal(tree.respawn().tag,"c");
+tree.current=c;
+for(const [tag,node] of [["d",d],["e",e],["f",f]]) {
+  assert.equal(tree.respawn().tag,tag);
+  node.state.activeRespawnSteles.clear();
+}
+assert.equal(tree.respawn(),null);
+console.log("Ancestor, descendant, unrelated map and game-over priorities passed");
+
+g.world.featureAt=()=>F.NONE;
+g.world.terrainAt=()=>T.ROCK;
+g.clock.setTimeOfDay(12);
+assert.equal(g.monsterSpawnAllowed(0,0),false);
+assert.equal(g.monsterSpawnAllowed(20,0),true);
+g.world.lava=new Map([["18,0",{x:370,y:10,radius:80}]]);
+assert.equal(g.monsterSpawnAllowed(20,0),false);
+assert.equal(g.findMobSpawnTile(false),null);
+g.mobs=Array.from({length:2},()=>({monster:true,x:410,y:10,health:100}));
+g.applyDaylightDamage(1);
+assert.equal(g.mobs[0].health,100);
+g.monsterTarget=g.animalTarget=3;
+g.mobSpawnTimer=0;
+g.findMobSpawnTile=()=>{throw Error("overpopulation")};
+for(let i=0;i<20;i++) g.updateSpawner(1);
+console.log("Cave darkness, light exclusions, daylight immunity and monster cap passed");
+
+{
+  const cage={id:7,storageKey:"cage"};
+  const room={cage,inside:new Set(["0,0"]),timer:3,tile:(x,y)=>[x,y]};
+  const dungeon=Object.assign(Object.create(Game.prototype),{
+    world:{depth:3,dungeon:room}, mobs:[], mobSequence:0, clock:new W.GameClock(),
+    player:{tileX:0,tileY:0,x:10,y:10}, placedObjects:new Map([["cage",cage]]),
+    mobCanOccupy:()=>true, rollMonsterType:()=>"zombie"
+  });
+  const live=()=>dungeon.mobs.filter(m=>m.fromCage===cage.id && !m.dying && m.health>0);
+  dungeon.spawnMob("zombie",15,0);
+  dungeon.spawnMob("spider",14,0).fromCage=8;
+  for(let i=0;i<14;i++) dungeon.updateCage(3);
+  assert.equal(live().length,10);
+  live()[0].x=410;
+  dungeon.updateCage(3);
+  assert.equal(live().length,10,"leaving the room still occupies a slot");
+  dungeon.beginMobDeath(live()[0]);
+  dungeon.updateCage(2);
+  assert.equal(live().length,9);
+  dungeon.player.tileX=20;
+  dungeon.updateCage(20);
+  assert.equal(live().length,9);
+  dungeon.player.tileX=0;
+  dungeon.updateCage(1);
+  assert.equal(live().length,10,"dying monster releases its slot");
+  for(let i=0;i<25;i++) {
+    dungeon.mobs.splice(dungeon.mobs.indexOf(live()[0]),1);
+    dungeon.updateCage(3);
+    assert.equal(live().length,10,"removed monsters can be replaced indefinitely");
+  }
+  dungeon.placedObjects.clear();
+  dungeon.beginMobDeath(live()[0]);
+  dungeon.updateCage(3);
+  assert.equal(live().length,9,"destroyed cage cannot refill");
+  console.log("Dungeon cage live cap, unlimited refills and room checks passed");
+}
+
+g.mobs.forEach(m=>g.beginMobDeath(m));
+assert.equal(g.world.quietUntil,g.clock.day*24+18);
+g.mobs=[];
+g.clock.setTimeOfDay(17.99);
+g.updateSpawner(1);
+g.clock.setTimeOfDay(18);
+g.mobSpawnTimer=0;
+g.findMobSpawnTile=()=>null;
+g.updateSpawner(1);
+assert.ok(g.mobSpawnTimer>0);
+vm.runInContext(readFileSync(new URL("../js/audio.js",import.meta.url),"utf8"),ctx);
+const audio=Object.assign(Object.create(W.AudioDirector.prototype),{
+  started:true,resume(){},ctx:{currentTime:1,state:"running"},instrumentNote(){},nextNoteTime:1
+});
+audio.update({phase:"cave"});
+assert.equal(audio.scene,"cave1");
+for(const [next,steps] of [["cave2",128],["cave1",96]]) {
+  for(let i=0;i<steps;i++){audio.ctx.currentTime=audio.nextNoteTime;audio.tick();}
+  assert.equal(audio.scene,next);
+}
+audio.update({phase:"cave",combat:true});
+assert.equal(audio.scene,"combat");
+audio.update({phase:"cave"});
+assert.equal(audio.scene,"cave1");
+console.log("Six-hour suppression and cave music transitions passed");
+
+g.world.depth=0;
+g.world.lava.clear();
+g.clock.setTimeOfDay(12);
+g.seedText="weather";
+g.weatherSeed=1;
+for(const [weather,speed] of [["clear",1],["rain",.7],["storm",.5]]) {
+  for(let i=0;i<500 && g.weatherAt()!==weather;i++) g.weatherSeed++;
+  assert.equal(g.weatherAt(),weather);
+  assert.equal(g.weatherSpeed(),speed);
+  assert.equal(g.monsterSpawnAllowed(20,0),weather==="storm");
+  const plot={tx:0,ty:0,soil:true,wet:true,crop:"wheat",growth:0};
+  g.farm.set("0,0",plot);
+  g.advanceFarmDays(.5,()=>true);
+  assert.equal(plot.growth,weather==="storm"?0:.5);
+  g.mobs=[{monster:true,x:410,y:10,health:100}];
+  g.applyDaylightDamage(1);
+  assert.equal(g.mobs[0].health,weather==="storm"?100:90);
+}
+console.log("Surface weather, movement factors, crops and daytime monsters passed");
+
+for(const [metal,life,damage] of [["iron",240,30],["gold",60,60],["platinum",480,40],["diamond",720,40]]) {
+  const id=metal+"_sword";
+  assert.equal(ITEMS[id].maxDurability,life);
+  assert.equal(ITEMS[id].attackBonus+5,damage);
+  assert.ok(Object.values(W.RECIPES.find(r=>r.output===id).costs).every(n=>n<=4));
+}
+const sword=equip("gold_sword"),spare=equip("gold_sword",1);
+g.selectedSlot={area:"equipment",index:2};
+for(const [facing,dx,dy] of [["up",0,-1],["down",0,1],["left",-1,0],["right",1,0]]) {
+  g.player.facing=facing;
+  g.mobs=[];
+  for(let i=-1;i<=6;i++) for(let j=-2;j<=2;j++) {
+    g.mobs.push({x:(dx*i-dy*j+.5)*20,y:(dy*i+dx*j+.5)*20,health:100});
+  }
+  const gear=g.getEquippedSkills()[0];
+  assert.ok(g.castGoldSlash(gear));
+  assert.equal(g.mobs.filter(m=>m.health===50).length,15);
+  assert.equal(g.holyGunRemaining(spare),8);
+  assert.equal(g.castGoldSlash(gear),false);
+  g.holyGunTime+=8;
+}
+assert.equal(sword.durability,40);
+assert.equal(spare.durability,60);
+console.log("Sword stats, recipes, four directions and shared cooldown passed");
+
+// Route across three levels, a sibling branch, then a newer surface death.
+a.returnDoor={tx:7,ty:8};
+b.returnDoor={tx:-9,ty:12};
+c.returnDoor={tx:16,ty:-4};
+g.world.entrance={tx:2,ty:-3};
+tree.current=c;
+tree.recordDeath({tx:30,ty:11});
+const markerAt=node=>{
+  tree.current=node;
+  const m=tree.deathMarker();
+  return [m.tx,m.ty,!!m.viaDoor];
+};
+assert.deepEqual(markerAt(surface),[7,8,true]);
+assert.deepEqual(markerAt(a),[-9,12,true]);
+assert.deepEqual(markerAt(b),[16,-4,true]);
+assert.deepEqual(markerAt(c),[30,11,false]);
+assert.deepEqual(markerAt(f),[2,-3,true]);
+tree.current=surface;
+tree.recordDeath({tx:88,ty:19});
+assert.deepEqual(markerAt(c),[2,-3,true]);
+assert.deepEqual(markerAt(surface),[88,19,false]);
+console.log("Cross-map death markers passed");
+
+const crossbow=equip("yuanrong_crossbow");
+g.nextAttackAt=0;
+g.projectiles=[];
+g.hideItemDetails=()=>{};
+g.shootBow({area:"equipment",index:0,item:ITEMS.yuanrong_crossbow,stack:crossbow},{x:110,y:85});
+assert.equal(g.projectiles.length,3);
+assert.equal(new Set(g.projectiles.map(p=>p.x)).size,3);
+for(const p of g.projectiles) {
+  assert.equal(p.damage,60);
+  assert.equal(p.range,240);
+  assert.equal(p.vx,224);
+  assert.equal(p.vy,168);
+}
+assert.equal(crossbow.durability,59);
+for(const f of [F.COAL,F.SILICA,...W.MINERALS.map(m=>m.feature)]) {
+  let draws=0;
+  g.drawMapFeature({fillRect(){draws++;}},0,0,0,0,4,f);
+  assert.equal(draws,1);
+}
+console.log("Parallel volley, durability and mineral markers passed");

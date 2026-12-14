@@ -16,7 +16,99 @@
   // Each track is a 32/64-step loop: melody/harmony/bass/arp are MIDI note
   // arrays (null = rest), `counter`/`sparkle` are optional extra voices,
   // and `drums` picks a percussion pattern. Tempo is BPM of eighth notes.
+  // Each bar has a bass root, three inner voices and an eighth-note melody (0 holds).
+  // The two scores use different meters, harmonic movement and instrumentation.
+  function cavernScore(title,tempo,beats,bars) {
+    const steps=Array.from({length:beats*bars.length},()=>[]);
+    const tide=beats===6;
+    const instruments={};
+    bars.forEach(([root,voices,phrase],bar)=>{
+      const add=(at,instrument,pitch,length,volume,pan,role="lead")=>{
+        const step=bar*beats+at;
+        if(step>=steps.length) return;
+        const timbre=instruments[instrument] ??= {instrument,wave:"sine"};
+        steps[step].push({timbre,pitch,length,volume,pan,role});
+      };
+      const swell=[.88,.96,1,.9][Math.floor(bar/4)];
+      const last=bar===bars.length-1;
+      // A deep pedal under slowly changing bowed harmonies.
+      add(0,"synth",root,beats*.87,.112*swell,0,"bass");
+      if(!last) add(tide?3:4,"synth",root+12,2.8,.072*swell,0,"bass");
+      voices.forEach((pitch,i)=>{
+        if(i===1 && bar%4===0) return;
+        add(0,"strings",pitch,beats+1,.036*swell,[-.38,.06,.38][i],"pad");
+      });
+      if(!last) {
+        // Broken glass-like chords in 6/8, syncopated low keys in 4/4.
+        const pattern=tide ? [[0,0],[2,2],[3,1],[5,2]] : [[0,0],[3,1],[5,2],[6,1]];
+        for(const [at,index] of pattern) {
+          if(bar<3 && index===1 || bar===11 && at>2) continue;
+          add(at,tide?"marimba":"piano",voices[index]+(tide?12:0),
+            tide?1.8:3.6,.068*swell,at%2?.4:-.42);
+        }
+        if(bar>=4 && bar<14) {
+          add(tide?3:5,"sine",root+7,2.8,.071,-.08,"bass");
+          add(tide?1:2,"strings",voices[bar%3]+12,4,.043,.31,"harmony");
+        }
+        if(bar%4===2) {
+          add(beats-2,"marimba",voices[2]+24,1.8,.031,.58);
+          add(beats-1,"marimba",voices[2]+24,1.5,.014,-.58);
+        }
+      }
+      // A crisp pitched attack over a sustained answer keeps the hook in front.
+      phrase.forEach((note,at)=>{
+        if(!note) return;
+        let len=1;
+        while(phrase[at+len]===0) len++;
+        const accent=at%(beats/2)===0;
+        add(at,tide?"synth":"marimba",note,len+.85,
+            (tide ? .101 : .19)*(accent ? 1 : .84),.04);
+        if(accent || len>1) {
+          add(at,"piano",note-12,len+2,tide ? .093 : .115,-.13,"harmony");
+          add(at+2,"sine",note,2.4,.029,.5);
+        }
+      });
+    });
+    return Object.freeze({title,tempo,beats,length:steps.length,steps});
+  }
+
   const TRACKS = Object.freeze({
+    cave1:cavernScore("沉岩之下",116,8,[
+      [38,[45,53,64],[74,77,81,0,79,77,76,74]],
+      [38,[46,53,62],[70,74,77,76,74,0,69,72]],
+      [34,[46,53,60],[74,77,81,0,84,81,77,74]],
+      [33,[45,52,58],[73,76,70,69,0,0,72,73]],
+      [31,[43,50,58],[74,79,82,0,81,79,77,74]],
+      [36,[43,51,58],[75,79,82,84,82,79,75,72]],
+      [34,[41,50,57],[74,77,81,77,74,72,70,69]],
+      [33,[45,52,61],[73,76,79,76,73,0,69,0]],
+      [38,[45,53,60],[81,84,86,0,84,81,79,77]],
+      [39,[46,55,62],[79,82,86,82,79,0,77,75]],
+      [36,[43,51,62],[75,79,84,0,82,79,77,75]],
+      [33,[45,52,58],[76,73,70,69,0,76,79,0]],
+      [34,[46,53,60],[74,77,81,0,79,77,76,74]],
+      [31,[43,50,58],[70,74,79,82,81,79,77,74]],
+      [33,[45,52,61],[73,76,81,76,73,70,69,73]],
+      [38,[45,53,64],[74,0,81,0,74,0,0,0]]
+    ]),
+    cave2:cavernScore("暗潮回廊",126,6,[
+      [33,[45,52,59],[76,72,71,69,0,64]],
+      [29,[41,52,57],[65,69,72,76,0,77]],
+      [36,[43,52,60],[79,76,72,67,72,76]],
+      [32,[44,51,59],[75,71,68,71,0,75]],
+      [33,[45,52,60],[76,72,71,69,0,72]],
+      [38,[45,53,60],[74,77,81,77,74,69]],
+      [34,[46,53,62],[70,74,77,81,77,74]],
+      [28,[40,51,56],[71,68,64,68,71,75]],
+      [29,[41,48,57],[76,77,81,84,0,81]],
+      [31,[43,50,59],[83,79,74,79,0,74]],
+      [33,[45,52,60],[76,81,84,83,81,76]],
+      [36,[43,52,59],[79,76,72,67,0,71]],
+      [38,[45,53,60],[77,74,72,69,0,65]],
+      [34,[46,53,57],[70,74,77,74,70,65]],
+      [28,[40,52,56],[68,71,76,80,76,71]],
+      [33,[45,52,59],[69,0,76,69,0,0]]
+    ]),
     day1: Object.freeze({
       tempo: 122,
       wave: "triangle",
@@ -458,8 +550,8 @@
       this.step = 0;
       this.nextNoteTime = 0;
       this.timer = 0;
-      this.chickenSoundUrl = "Music/chicken.wav";
       this.animalHurtCount = 0;
+      this.animalHurtUrl = "Music/chicken.wav";
       this.monsterHurtCount = 0;
       this.playerHurtCount = 0;
       this.actionSounds = {
@@ -471,7 +563,7 @@
         place: 0,
         respawn: 0,
       };
-      this.animalSound = null;
+      this.volumes = globalThis.Wilds.soundSettings?.readVolumes();
       this.muted = false;
       this.musicLevel = 0.24;
     }
@@ -500,13 +592,17 @@
           this.master.connect(this.compressor);
           this.compressor.connect(this.ctx.destination);
 
+          this.field = new Wilds.Soundscape(this.ctx, this.master, this.volumes);
+          this.field.prepareAnimalHurt(this.animalHurtUrl, this.master);
+          const { music, action, combat } = this.field.bus;
+          this.combatGain = combat;
           this.musicFilter = this.ctx.createBiquadFilter();
           this.musicFilter.type = "lowpass";
           this.musicFilter.frequency.value = 5200;
           this.musicGain = this.ctx.createGain();
           this.musicGain.gain.value = this.musicLevel;
           this.musicGain.connect(this.musicFilter);
-          this.musicFilter.connect(this.master);
+          this.musicFilter.connect(music);
 
           this.delay = this.ctx.createDelay(1);
           this.delay.delayTime.value = 0.27;
@@ -518,22 +614,20 @@
           this.delay.connect(feedback);
           feedback.connect(this.delay);
           this.delay.connect(this.delayWet);
-          this.delayWet.connect(this.master);
+          this.delayWet.connect(music);
 
           this.sfxGain = this.ctx.createGain();
           this.sfxGain.gain.value = 0.78;
-          this.sfxGain.connect(this.master);
+          this.sfxGain.connect(action);
           this.drumGain = this.ctx.createGain();
           this.drumGain.gain.value = 0.8;
-          this.drumGain.connect(this.master);
+          this.drumGain.connect(music);
 
           const length = Math.max(1, Math.floor(this.ctx.sampleRate * 0.35));
           this.noiseBuffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
           const data = this.noiseBuffer.getChannelData(0);
           for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
 
-          this.animalSound = new Audio(this.chickenSoundUrl);
-          this.animalSound.preload = "auto";
           this.timer = window.setInterval(() => this.tick(), 40);
         }
         this.resume();
@@ -542,6 +636,18 @@
       } catch (error) {
         // Audio is optional; the game must continue when it is unavailable.
       }
+    }
+
+    setVolume(id, value) {
+      const settings = Wilds.soundSettings;
+      if (!settings.buses.includes(id) || !Number.isFinite(value)) return;
+      this.volumes[id] = Math.min(1, Math.max(0, value));
+      this.field?.setVolume(id, this.volumes[id]);
+      try { localStorage.setItem(settings.storageKey, JSON.stringify(this.volumes)); } catch { /* Session only. */ }
+    }
+
+    cue(name, point) {
+      if (!this.muted) this.field?.play(name, point);
     }
 
     resume() {
@@ -569,10 +675,48 @@
       }, 150);
     }
 
-    update({ phase, day, combat }) {
+    updateWeather(weather) {
+      if(!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+      const now=this.ctx.currentTime, storm=weather==="storm";
+      if(weather!==this.rainState) {
+        this.rainState=weather;
+        if(this.thunder) {this.thunder.stop();this.thunder=null;}
+        if(this.rainVoice) {
+          this.rainVoice.gain.gain.setTargetAtTime(0,now,.08);
+          this.rainVoice.src.stop(now+.4);
+          this.rainVoice=null;
+        }
+        if(weather==="rain" || storm) {
+          const src=this.ctx.createBufferSource(), filter=this.ctx.createBiquadFilter(), gain=this.ctx.createGain();
+          src.buffer=this.noiseBuffer;src.loop=true;
+          filter.type="lowpass";filter.frequency.value=storm?3100:2100;
+          gain.gain.value=0;gain.gain.setTargetAtTime(storm ? 0.085 : 0.02,now,.3);
+          src.connect(filter);filter.connect(gain);gain.connect(this.field.outdoor);
+          src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect();};
+          src.start();this.rainVoice={src,gain};
+          this.nextThunder=now+4+Math.random()*12;
+        }
+      }
+      if(storm && now>=this.nextThunder) {
+        this.nextThunder=now+9+Math.random()*24;
+        const src=this.ctx.createBufferSource(), low=this.ctx.createBiquadFilter(), gain=this.ctx.createGain();
+        src.buffer=this.noiseBuffer;src.loop=true;src.playbackRate.value=.45;
+        low.type="lowpass";low.frequency.setValueAtTime(330,now);low.frequency.exponentialRampToValueAtTime(65,now+2);
+        gain.gain.setValueAtTime(.001,now);gain.gain.linearRampToValueAtTime(.85,now+.11);
+        gain.gain.exponentialRampToValueAtTime(.001,now+3);
+        src.connect(low);low.connect(gain);gain.connect(this.field.outdoor);
+        this.thunder=src;
+        src.onended=()=>{src.disconnect();low.disconnect();gain.disconnect();if(this.thunder===src)this.thunder=null;};
+        src.start();src.stop(now+3);
+      }
+    }
+
+    update({ phase, day, combat, weather="clear" }) {
+      this.updateWeather(weather);
       if (!this.started) return;
       let scene;
       if (combat) scene = "combat";
+      else if (phase === "cave") scene=this.caveTrack || "cave1";
       else if (phase === "night") scene = "night";
       else if (phase === "dawn") scene = "dawn";
       else if (phase === "dusk") scene = "dusk";
@@ -617,6 +761,10 @@
         this.scheduleStep(track, this.step, this.nextNoteTime + swingOffset, stepDuration);
         this.nextNoteTime += stepDuration;
         this.step = (this.step + 1) % (track.length || 32);
+        if(!this.step && this.scene.startsWith("cave")) {
+          this.scene=this.caveTrack=this.scene==="cave1"?"cave2":"cave1";
+          break;
+        }
         guard += 1;
       }
     }
@@ -663,6 +811,19 @@
     }
 
     scheduleStep(track, step, when, stepDuration) {
+      if(track.steps) {
+        const beat=step%track.beats;
+        if(this.drumGain && step<track.length-track.beats) {
+          if(beat===0 || (beat===track.beats-2 && step%(2*track.beats)>=track.beats))
+            this.kick(when,beat===0 ? .125 : .073);
+          if(beat===track.beats/2) this.snare(when,.062);
+          if(beat%2===1) this.hat(when,.023);
+        }
+        for(const {timbre,pitch,length,volume,pan,role} of track.steps[step]) {
+          this.instrumentNote(midi(pitch),when,length*stepDuration,timbre,volume,pan,role);
+        }
+        return;
+      }
       const chordIndex = Math.floor(step / 8) % track.chords.length;
       const chord = track.chords[chordIndex];
 
@@ -1067,7 +1228,7 @@
       oscillator.stop(when + duration + 0.02);
     }
 
-    noiseBurst(when, duration, volume, frequency, type = "bandpass", attack = 0) {
+    noiseBurst(when, duration, volume, frequency, type = "bandpass", attack = 0, output = this.sfxGain) {
       const audioVoice = { nodes: [], active: 0 };
       if (!this.ctx || !this.noiseBuffer) return;
       const source = this.createVoiceNode(audioVoice, "createBufferSource");
@@ -1083,7 +1244,7 @@
       gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
       source.connect(filter);
       filter.connect(gain);
-      gain.connect(this.sfxGain || this.master);
+      gain.connect(output || this.master);
       source.start(when);
       source.stop(when + duration + 0.02);
     }
@@ -1093,7 +1254,7 @@
     // browser tests can assert they fired even while muted.
     // -------------------------------------------------------------------
 
-    actionTone(frequency, duration, wave, volume, slideTo = null, delay = 0) {
+    actionTone(frequency, duration, wave, volume, slideTo = null, delay = 0, output = this.sfxGain) {
       const audioVoice = { nodes: [], active: 0 };
       if (!this.ctx || !this.sfxGain) return;
       const when = this.ctx.currentTime + delay;
@@ -1108,7 +1269,7 @@
       gain.gain.linearRampToValueAtTime(volume, when + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
       oscillator.connect(gain);
-      gain.connect(this.sfxGain);
+      gain.connect(output);
       oscillator.start(when);
       oscillator.stop(when + duration + 0.02);
     }
@@ -1187,25 +1348,32 @@
 
     playDig() {
       if (!this.beginAction("dig")) return;
-      this.actionTone(92, 0.22, "sine", 0.26, 46);
-      this.noiseBurst(this.ctx.currentTime, 0.18, 0.22, 430, "lowpass");
+      this.actionTone(92, 0.22, "sine", 0.125, 46);
+      this.noiseBurst(this.ctx.currentTime, 0.18, 0.11, 430, "lowpass");
     }
 
-    playMine() {
+    playMine(target) {
       if (!this.beginAction("mine")) return;
+      const material = {
+        coal:"coal", iron:"metal", brass:"metal", gold:"metal", platinum:"metal",
+        sulfur:"powder", calcium:"powder", silica:"crystal", diamond:"crystal",
+        malachite:"crystal", carbide:"crystal", obsidian:"obsidian",
+      }[target?.kind];
+      if (material) return this.cue(material,target);
       const now = this.ctx.currentTime;
-      this.actionTone(185, 0.16, "triangle", 0.2, 85);
-      this.actionTone(920, 0.07, "square", 0.08, 540);
-      this.noiseBurst(now, 0.12, 0.22, 2100, "bandpass");
+      this.actionTone(185, 0.16, "triangle", 0.145, 85);
+      this.actionTone(920, 0.07, "square", 0.045, 540);
+      this.noiseBurst(now, 0.12, 0.125, 2100, "bandpass");
     }
 
-    playChop() {
+    playChop(target) {
       if (!this.beginAction("chop")) return;
+      if (target?.kind==="tree") return this.cue("fell",target);
       const now = this.ctx.currentTime;
       for (let hit = 0; hit < 2; hit += 1) {
         const delay = hit * 0.085;
-        this.actionTone(150, 0.12, "sine", 0.24 - hit * 0.06, 72, delay);
-        this.noiseBurst(now + delay, 0.09, 0.16, 620, "lowpass");
+        this.actionTone(150, 0.12, "sine", 0.145 - hit * 0.035, 72, delay);
+        this.noiseBurst(now + delay, 0.09, 0.095, 620, "lowpass");
       }
     }
 
@@ -1213,14 +1381,14 @@
       if (!this.beginAction("craftSuccess")) return;
       const notes = [523.25, 659.25, 783.99];
       notes.forEach((frequency, index) => {
-        this.actionTone(frequency, 0.42, "triangle", 0.18, null, index * 0.09);
+        this.actionTone(frequency, 0.42, "triangle", 0.11, null, index * 0.09);
       });
     }
 
     playCraftFail() {
       if (!this.beginAction("craftFail")) return;
-      this.actionTone(190, 0.24, "square", 0.16, 120);
-      this.actionTone(155, 0.28, "sawtooth", 0.1, 95, 0.04);
+      this.actionTone(190, 0.24, "square", 0.084, 120);
+      this.actionTone(155, 0.28, "sawtooth", 0.056, 95, 0.04);
     }
 
     playPourWater() {
@@ -1234,29 +1402,31 @@
       this.noiseBurst(this.ctx.currentTime,0.5,0.06,650,"lowpass",0.08);
     }
 
-    playHolyGunShot(volume = 1) {
+    playHolyGunShot(volume = 1, point) {
       this.actionSounds.holyGunShot=(this.actionSounds.holyGunShot||0)+1;
       if(!this.ctx || this.muted || volume<=0)return;
       const now=this.ctx.currentTime;
       // Share a short voice limit across all guns to keep overlapping rain controlled.
       if(now<(this.nextHolyGunSoundAt||0))return;
       this.nextHolyGunSoundAt=now+0.035;
+      if (this.field) return this.cue("shot", point);
       const level=Math.min(1,volume);
-      this.noiseBurst(now,0.045,0.045*level,2300,"lowpass",0.002);
-      this.actionTone(800+Math.random()*120,0.055,"triangle",0.035*level,240);
-      this.actionTone(135,0.04,"sine",0.025*level,70);
+      this.noiseBurst(now,0.045,0.045*level,2300,"lowpass",0.002, this.combatGain);
+      this.actionTone(800+Math.random()*120,0.055,"triangle",0.035*level,240, 0, this.combatGain);
+      this.actionTone(135,0.04,"sine",0.025*level,70, 0, this.combatGain);
     }
 
-    playEndermanBlink() {
+    playEndermanBlink(point) {
       this.actionSounds.endermanBlink = (this.actionSounds.endermanBlink || 0) + 1;
       if (!this.ctx || this.muted) return;
       const now = this.ctx.currentTime;
       // Keep a group of simultaneous blinks from producing an abrupt volume spike.
       if (now < (this.nextEndermanBlinkAt || 0)) return;
       this.nextEndermanBlinkAt = now + 0.08;
-      this.noiseBurst(now, 0.22, 0.075, 1800, "bandpass", 0.015);
-      this.actionTone(240, 0.12, "sine", 0.09, 980);
-      this.actionTone(780, 0.2, "sine", 0.075, 150, 0.06);
+      if (this.field) return this.cue("blink", point);
+      this.noiseBurst(now, 0.22, 0.075, 1800, "bandpass", 0.015, this.combatGain);
+      this.actionTone(240, 0.12, "sine", 0.09, 980, 0, this.combatGain);
+      this.actionTone(780, 0.2, "sine", 0.075, 150, 0.06, this.combatGain);
     }
 
     playPortalOpen() {
@@ -1265,9 +1435,9 @@
       const now = this.ctx.currentTime;
       if (now < (this.nextPortalOpenAt || 0)) return;
       this.nextPortalOpenAt = now + 0.08;
-      this.noiseBurst(now, 0.45, 0.07, 650, "lowpass", 0.04);
-      this.actionTone(95, 0.4, "sine", 0.13, 180);
-      this.actionTone(320, 0.32, "sine", 0.055, 120, 0.06);
+      this.noiseBurst(now, 0.45, 0.044, 650, "lowpass", 0.04, this.combatGain);
+      this.actionTone(95, 0.4, "sine", 0.073, 180, 0, this.combatGain);
+      this.actionTone(320, 0.32, "sine", 0.032, 120, 0.06, this.combatGain);
     }
 
     playPortalSwap() {
@@ -1276,14 +1446,15 @@
       const now = this.ctx.currentTime;
       if (now < (this.nextPortalSwapAt || 0)) return;
       this.nextPortalSwapAt = now + 0.08;
-      this.noiseBurst(now, 0.22, 0.1, 1500, "bandpass", 0.012);
-      this.actionTone(180, 0.09, "sine", 0.1, 720);
-      this.actionTone(650, 0.23, "sine", 0.09, 65, 0.04);
+      this.noiseBurst(now, 0.22, 0.1, 1500, "bandpass", 0.012, this.combatGain);
+      this.actionTone(180, 0.09, "sine", 0.1, 720, 0, this.combatGain);
+      this.actionTone(650, 0.23, "sine", 0.09, 65, 0.04, this.combatGain);
     }
 
     playSummonerSkill(id, phase) {
       if (!this.ctx || this.muted) return;
       const sweep = {
+        ghost: [145, 720, 0.31],
         flash: [320, 1400, 0.14],
         ignite: [145, 72, 0.23],
         smite: [980, 95, 0.28],
@@ -1300,8 +1471,8 @@
       }[id];
       if (!sweep) return;
       const [from, to, duration] = sweep;
-      this.actionTone(from, duration, "triangle", 0.076, to);
-      this.actionTone(from * 1.5, duration * 0.78, "sine", 0.04, to * 1.5, 0.055);
+      this.actionTone(from, duration, "triangle", 0.076, to, 0, this.combatGain);
+      this.actionTone(from * 1.5, duration * 0.78, "sine", 0.04, to * 1.5, 0.055, this.combatGain);
     }
 
     playGiftLand() {
@@ -1313,11 +1484,12 @@
       this.actionTone(783.99,0.3,"sine",0.07,783.99,0.16);
     }
 
-    playPlace() {
+    playPlace(item,point) {
       if (!this.beginAction("place")) return;
+      if(item && this.field) return this.field.fixture(item,point,"Place");
       const now = this.ctx.currentTime;
-      this.actionTone(120, 0.13, "sine", 0.24, 65);
-      this.noiseBurst(now, 0.1, 0.16, 800, "lowpass");
+      this.actionTone(120, 0.13, "sine", 0.135, 65);
+      this.noiseBurst(now, 0.1, 0.095, 800, "lowpass");
     }
 
     playRespawnStele() {
@@ -1331,69 +1503,32 @@
         oscillator.type = "sine";
         oscillator.frequency.setValueAtTime(frequency, now);
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(0.12, now + 0.06 + index * 0.02);
+        gain.gain.linearRampToValueAtTime(0.039, now + 0.06 + index * 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0 + index * 0.12);
         oscillator.connect(gain);
         gain.connect(this.sfxGain);
         oscillator.start(now);
         oscillator.stop(now + 1.2 + index * 0.12);
       });
-      this.noiseBurst(now, 0.35, 0.06, 3200, "highpass");
-      this.actionTone(1046.5, 0.6, "sine", 0.08, 783.99, 0.12);
+      this.noiseBurst(now, 0.35, 0.03, 3200, "highpass");
+      this.actionTone(1046.5, 0.6, "sine", 0.035, 783.99, 0.12);
     }
 
-    playAnimalHurt() {
-      this.animalHurtCount += 1;
-      if (this.muted) return;
-      try {
-        const sound = new Audio(this.chickenSoundUrl);
-        sound.volume = 0.65;
-        const played = sound.play();
-        if (played && typeof played.catch === "function") played.catch(() => {});
-      } catch (error) {
-        // Keep gameplay independent from media playback failures.
-      }
+    playAnimalHurt(mob) {
+      this.animalHurtCount++;
+      if (!this.muted) this.field?.animalHurt(mob);
     }
 
-    playMonsterHurt() {
-      const audioVoice = { nodes: [], active: 0 };
-      this.monsterHurtCount += 1;
-      if (this.muted || !this.ctx || !this.sfxGain) return;
-      try {
-        const now = this.ctx.currentTime;
-        const low = this.createVoiceNode(audioVoice, "createOscillator");
-        const lowGain = this.createVoiceNode(audioVoice, "createGain");
-        low.type = "sawtooth";
-        low.frequency.setValueAtTime(185, now);
-        low.frequency.exponentialRampToValueAtTime(62, now + 0.38);
-        lowGain.gain.setValueAtTime(0.55, now);
-        lowGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
-        low.connect(lowGain);
-        lowGain.connect(this.sfxGain);
-        low.start(now);
-        low.stop(now + 0.46);
-
-        const growl = this.createVoiceNode(audioVoice, "createOscillator");
-        const growlGain = this.createVoiceNode(audioVoice, "createGain");
-        growl.type = "square";
-        growl.frequency.setValueAtTime(96, now + 0.02);
-        growl.frequency.exponentialRampToValueAtTime(43, now + 0.32);
-        growlGain.gain.setValueAtTime(0.22, now + 0.02);
-        growlGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
-        growl.connect(growlGain);
-        growlGain.connect(this.sfxGain);
-        growl.start(now + 0.02);
-        growl.stop(now + 0.38);
-
-        this.noiseBurst(now, 0.18, 0.24, 620, "lowpass");
-      } catch (error) {
-        // Optional effect.
-      }
+    playMonsterHurt(mob) {
+      this.monsterHurtCount++;
+      this.cue("hurt_" + mob.type, mob);
     }
 
     playPlayerHurt() {
       const audioVoice = { nodes: [], active: 0 };
       this.playerHurtCount += 1;
+      if (this.ctx && this.ctx.currentTime < this.nextHurt) return;
+      if (this.ctx) this.nextHurt = this.ctx.currentTime + .14;
       if (this.muted || !this.ctx || !this.sfxGain) return;
       try {
         const now = this.ctx.currentTime;
@@ -1402,10 +1537,10 @@
         tone.type = "square";
         tone.frequency.setValueAtTime(320, now);
         tone.frequency.exponentialRampToValueAtTime(120, now + 0.24);
-        gain.gain.setValueAtTime(0.38, now);
+        gain.gain.setValueAtTime(0.087, now);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
         tone.connect(gain);
-        gain.connect(this.sfxGain);
+        gain.connect(this.combatGain);
         tone.start(now);
         tone.stop(now + 0.3);
 
@@ -1414,14 +1549,14 @@
         low.type = "triangle";
         low.frequency.setValueAtTime(160, now);
         low.frequency.exponentialRampToValueAtTime(70, now + 0.2);
-        lowGain.gain.setValueAtTime(0.3, now);
+        lowGain.gain.setValueAtTime(0.07, now);
         lowGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
         low.connect(lowGain);
-        lowGain.connect(this.sfxGain);
+        lowGain.connect(this.combatGain);
         low.start(now);
         low.stop(now + 0.26);
 
-        this.noiseBurst(now, 0.14, 0.16, 1400, "bandpass");
+        this.noiseBurst(now, 0.14, 0.05, 1400, "bandpass", 0, this.combatGain);
       } catch (error) {
         // Optional effect.
       }

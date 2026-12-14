@@ -91,18 +91,18 @@
       dy /= length;
 
       const targetSpeed = (sprinting ? CONFIG.PLAYER_SPRINT_SPEED : CONFIG.PLAYER_SPEED) *
-        this.speedFactor * this.summonerSpeedFactor * (this.creative && this.fastTravel ? 5 : 1);
+        (this.weatherSpeed ?? 1) * this.speedFactor * this.summonerSpeedFactor * (this.creative && this.fastTravel ? 5 : 1);
       this.speed = targetSpeed;
 
       // Resolve axes independently so the player can slide along a tree.
       const stepX = dx * targetSpeed * dt;
       const stepY = dy * targetSpeed * dt;
 
-      if (this.canOccupy(this.x + stepX, this.y)) {
+      if (stepX && this.canOccupy(this.x + stepX, this.y)) {
         this.x += stepX;
       }
 
-      if (this.canOccupy(this.x, this.y + stepY)) {
+      if (stepY && this.canOccupy(this.x, this.y + stepY)) {
         this.y += stepY;
       }
 

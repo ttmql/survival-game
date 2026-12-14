@@ -5,19 +5,45 @@
   const TERRAIN = Object.freeze({
     OCEAN: 0,
     GRASS: 1,
-    ROCK: 2,
+    ROCK: 2, LAVA: 3, BEDROCK: 4,
   });
 
   // Features are solid ground fixtures by default. Embedded resources such
   // as coal are explicitly marked passable so future surface objects block
   // movement without needing another per-creature hard-coded check.
+  // Columns are item ID, display name, crystal colour, pick tier and vein weights.
+  // Silhouettes and facet highlights are shared by Canvas and inventory SVG.
+  const cuts = {
+    iron:["M1 10L4 4L10 2L15 7L13 13L6 15Z","M2 10L5 5L10 3L8 8Z"],
+    sulfur:["M1 13V7L4 5L6 9L7 2L10 1L11 9L14 5L15 12L10 15Z","M8 3L10 2L9 10ZM2 8L4 7L5 11Z"],
+    gold:["M1 12L3 8L6 7L7 4L12 3L15 7L13 11L9 12L7 15Z","M7 7L9 4H12L13 6ZM3 11L5 8H7Z"],
+    brass:["M1 5L6 2L11 5V8L15 10V14L9 15L6 12L1 11Z","M2 5L6 3L10 5L6 7ZM7 10L11 9L14 10L10 12Z"],
+    malachite:["M1 9L3 4L8 1L13 3L15 8L12 14L5 15Z","M3 9L5 5L9 3L13 6L9 5L6 7L5 11L9 13Z"],
+    platinum:["M1 11L8 2L14 1L9 7L15 5L10 12L4 15Z","M2 11L9 3L12 2L6 10ZM6 13L13 7L9 12Z"],
+    calcium:["M1 6L5 2H9V5H14V9H11V14H3V11H1Z","M2 6L6 3H8L5 6ZM5 10L9 6H13L9 10Z"],
+    diamond:["M1 6L5 1H11L15 6L8 15Z","M2 6L5 2L6 6ZM6 6L8 2L11 6ZM6 7H10L8 14Z"],
+    carbide:["M1 8L4 7L2 2L8 5L12 1L11 6L15 7L12 10L14 14L8 12L4 15L5 10Z","M4 4L8 6L10 4L8 9ZM9 10L13 8L11 11Z"],
+    obsidian:["M0 0H16V16H0Z","M0 3L6 0L2 6ZM5 10L13 2L9 9L12 8L6 15ZM13 15L16 9V14Z"]
+  };
+  const MINERALS = [
+    ["iron","铁矿","#378cff",2,5,3,2],
+    ["sulfur","硫磺矿","#effa43",2,2,1,1],
+    ["gold","金矿","#ffbd17",3,0,2,2],
+    ["brass","黄铜矿","#e18232",3,0,2,2],
+    ["malachite","孔雀石","#18eda0",3,0,.5,.5],
+    ["platinum","铂金","#b1c3ff",3,0,1,1],
+    ["calcium","碳酸钙","#fffbe1",3,0,.5,.5],
+    ["diamond","钻石","#244cff",3,0,0,.5],
+    ["carbide","电石","#cf86ff",3,0,0,1.5],
+    ["obsidian","黑曜石","#251643",6,0,0,0],
+  ].map(([id,name,color,tier,...weights],i)=>({id,name,color,tier,weights,feature:i+5,cut:cuts[id]}));
   const FEATURE = Object.freeze({
     NONE: 0,
     TREE: 1,
     COAL: 2,
-    SILICA: 3,
+    SILICA: 3, BEDROCK: 4, ...Object.fromEntries(MINERALS.map(m=>[m.id.toUpperCase(),m.feature])),
   });
-  const PASSABLE_FEATURES = Object.freeze([FEATURE.COAL, FEATURE.SILICA]);
+  const PASSABLE_FEATURES = Object.freeze([FEATURE.COAL, FEATURE.SILICA, ...MINERALS.map(m=>m.feature)]);
   const featureBlocksMovement = (feature) =>
     feature !== FEATURE.NONE && !PASSABLE_FEATURES.includes(feature);
 
@@ -64,6 +90,8 @@
   // Human-readable metadata for the HUD, minimap and world map.
   // `percent` is the target share used during seed calibration.
   const TERRAIN_META = Object.freeze({
+    [TERRAIN.LAVA]: {key:"lava",name:"岩浆",uiColor:"#ff7521"},
+    [TERRAIN.BEDROCK]: {key:"bedrock",name:"死石",uiColor:"#333440"},
     [TERRAIN.OCEAN]: Object.freeze({
       id: TERRAIN.OCEAN,
       key: "ocean",
@@ -110,7 +138,7 @@
     CONFIG,
     TERRAIN,
     FEATURE,
-    PASSABLE_FEATURES,
+    MINERALS, PASSABLE_FEATURES,
     featureBlocksMovement,
     TERRAIN_META,
     TERRAIN_ORDER,

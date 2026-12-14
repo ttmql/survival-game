@@ -24,7 +24,7 @@ async function evaluate(expression) {
 }
 async function screenshot(name) {
   const result = await send("Page.captureScreenshot", { format: "png" });
-  await writeFile(new URL(`../screenshots/${name}.png`, import.meta.url), Buffer.from(result.data, "base64"));
+  await writeFile(new URL(`../screenshots/browser-${name}.png`, import.meta.url), Buffer.from(result.data, "base64"));
 }
 try {
   await send("Page.enable"); await send("Runtime.enable"); await send("Page.navigate", { url });
@@ -177,7 +177,7 @@ try {
     return {checked,maxError,natural:r.naturalFixtures.some(o=>o.type==='tree'&&o.tx===3&&o.ty===3),ghosts:r.occlusionGhostCount};
   })()`);
   assert(treeDepth.checked>0);assert(treeDepth.maxError<3,JSON.stringify(treeDepth));assert(treeDepth.natural);assert(treeDepth.ghosts>0);
-  await screenshot("browser-tree-depth-ghost");
+  await screenshot("tree-depth-ghost");
   assert.deepEqual(errors, []);
   console.log("Browser checks passed: crafting, layered placement, door passage, opaque roof, connected roof transparency, occlusion pixels, hover preview, invalid preview, no runtime errors.");
 } finally { ws.close(); }

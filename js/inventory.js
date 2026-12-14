@@ -296,17 +296,17 @@
   // Item catalogue. Each entry is frozen; `placeType` marks placeable items,
   // `edible` marks food, `toolType`/`weaponType` mark tools/weapons.
   // ---------------------------------------------------------------------
-  const ITEMS = Object.freeze({
+  const BASE_ITEMS = Object.freeze({
     blg_gift_box:Object.freeze({id:"blg_gift_box",name:"S16世界赛冠军BLG限定纪念礼盒",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"以此纪念BLG战队在S16世界赛的优秀表现",throwable:"blg",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#129ba9" d="M2 6h12v9H2z"/><path fill="#10c3cf" d="M1 4h14v3H1z"/><path fill="#ed4e7a" d="M7 4h2v11H7zM4 1h3v3H4zm5 0h3v3H9z"/><path fill="#ecf8dc" d="M4 9h2v1H4zm6 0h2v1h-2z"/></svg>'}),
-    raw_fish:Object.freeze({id:"raw_fish",name:"生鱼",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"海里捕捞到的鱼类",edible:Object.freeze({satiety:20}),icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#8ac8cc" d="M1 5l4 3-4 3V5zm4 0h7v2h3v3h-3v2H5z"/><rect x="11" y="7" width="1" height="1" fill="#243c43"/></svg>'}),
+    raw_fish:Object.freeze({id:"raw_fish",smeltsTo:"cooked_fish",name:"生鱼",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"海里捕捞到的鱼类",edible:Object.freeze({satiety:20}),icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#8ac8cc" d="M1 5l4 3-4 3V5zm4 0h7v2h3v3h-3v2H5z"/><rect x="11" y="7" width="1" height="1" fill="#243c43"/></svg>'}),
     cooked_fish:Object.freeze({id:"cooked_fish",name:"熟鱼",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"香喷喷可口的鱼",edible:Object.freeze({satiety:40}),icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#c58c50" d="M1 5l4 3-4 3V5zm4 0h7v2h3v3h-3v2H5z"/><rect x="11" y="7" width="1" height="1" fill="#243c43"/></svg>'}),
     deep_sea_gills:Object.freeze({id:"deep_sea_gills",name:"深海鱼鳃",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"击败鲨鱼获得的战利品",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#703e55" d="M4 2h6v2h2v9h-2v2H4v-2H2V5h2z"/><path fill="#ce8390" d="M5 3h4v2h2v7H9v2H5v-2H3V6h2z"/><path fill="#793f59" d="M5 5h5v1H5zm-1 3h7v1H4zm1 3h5v1H5z"/><path fill="#efd0be" d="M4 4h1v8H4z"/></svg>'}),
 
-    fine_sand: Object.freeze({id:"fine_sand",name:"细沙",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"可以在熔炉中烧制玻璃",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#dbc48f" d="M2 5h3V3h7v3h2v8H2z"/><path fill="#f0e8c9" d="M4 6h6v2H4z"/></svg>'}),
+    fine_sand: Object.freeze({id:"fine_sand",smeltsTo:"glass",name:"细沙",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"可以在熔炉中烧制玻璃",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#dbc48f" d="M2 5h3V3h7v3h2v8H2z"/><path fill="#f0e8c9" d="M4 6h6v2H4z"/></svg>'}),
     silica: Object.freeze({id:"silica",name:"硅石",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"海洋底部较常见的矿物",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#b4e2df" d="M2 5h3V3h7v3h2v8H2z"/><path fill="#f0e8c9" d="M4 6h6v2H4z"/></svg>'}),
     glass: Object.freeze({id:"glass",name:"玻璃",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"耗材，可以制作玻璃制品",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#a0e2dc" d="M2 5h3V3h7v3h2v8H2z"/><path fill="#f0e8c9" d="M4 6h6v2H4z"/></svg>'}),
-    glass_bottle: Object.freeze({id:"glass_bottle",name:"玻璃瓶",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"在水面上点击，可以用来装水",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#c2efdf" stroke="#536d63" d="M5 1h6v3H9v2l4 3v6H3V9l4-3V4H5z"/><path fill="#efffe8" d="M5 10h1v3H5z"/></svg>'}),
-    water_bottle: Object.freeze({id:"water_bottle",name:"装水玻璃瓶",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"可以用来灌溉开垦后的土地",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#57b9dc" stroke="#536d63" d="M5 1h6v3H9v2l4 3v6H3V9l4-3V4H5z"/><path fill="#efffe8" d="M5 10h1v3H5z"/></svg>'}),
+    glass_bottle: Object.freeze({id:"glass_bottle",worldUse:"fillWater",name:"玻璃瓶",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"在水面上点击，可以用来装水",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#c2efdf" stroke="#536d63" d="M5 1h6v3H9v2l4 3v6H3V9l4-3V4H5z"/><path fill="#efffe8" d="M5 10h1v3H5z"/></svg>'}),
+    water_bottle: Object.freeze({id:"water_bottle",worldUse:"waterSoil",name:"装水玻璃瓶",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"可以用来灌溉开垦后的土地",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#57b9dc" stroke="#536d63" d="M5 1h6v3H9v2l4 3v6H3V9l4-3V4H5z"/><path fill="#efffe8" d="M5 10h1v3H5z"/></svg>'}),
     driftwood: Object.freeze({id:"driftwood",name:"浮木",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"可以放在水中作为支撑物",placeType:"driftwood",icon:'<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#a67e50" d="M1 1h14v14H1z"/><path stroke="#5a3c28" d="M4 1v14m4-14v14m4-14v14"/><path fill="#ddc695" d="M1 3h14v2H1zm0 8h14v2H1z"/></svg>'}),
 
     wall: Object.freeze({ id: "wall", name: "墙", kind: "material", maxStack: MATERIAL_MAX_STACK, placeType: "wall", description: "坚固结实的混凝土，可以作为房屋的墙使用", icon: buildingIcon("wall") }),
@@ -318,6 +318,7 @@
 
     coal: Object.freeze({
       id: "coal",
+      furnaceFuel: 1,
       name: "小煤块",
       kind: "material",
       maxStack: MATERIAL_MAX_STACK,
@@ -378,7 +379,7 @@
     wheat: Object.freeze({id:"wheat",name:"小麦",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"在工具箱以提供食物的原材料",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path stroke="#9c742c" d="M7 15V3m-3 12L3 6m7 9 3-9"/><g fill="#e7bd53" stroke="#b48b38" stroke-width=".4"><path d="M7 4 4 2v3l3 2 3-2V2ZM7 8 4 6v3l3 2 3-2V6ZM7 12 4 10v2l3 2 3-2v-2ZM3 8 1 6v3l3 2ZM12 8l3-3v4l-4 3Z"/></g><path stroke="#efda89" d="M7 1v3M4 0v3m6-3v3"/></svg>',}),
     rice: Object.freeze({id:"rice",name:"水稻",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"在工具箱以提供食物的原材料",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path stroke="#64853d" d="M5 15Q8 7 8 2Q13 1 14 7M5 15Q2 7 1 5m4 10 5-9" fill="none"/><g fill="#d7c27a"><ellipse cx="10" cy="4" rx="1" ry="2"/><ellipse cx="12" cy="5" rx="1" ry="2"/><ellipse cx="14" cy="8" rx="1" ry="2"/><ellipse cx="9" cy="8" rx="1" ry="2"/><ellipse cx="11" cy="10" rx="1" ry="2"/></g></svg>',}),
     wood_bowl: Object.freeze({id:"wood_bowl",name:"小木碗",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"可以用来盛饭的餐具",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#82502d" stroke="#51311f" d="M1 6h14l-2 6q-5 4-10 0Z"/><ellipse cx="8" cy="6" rx="7" ry="3" fill="#c18b54" stroke="#634027"/><ellipse cx="8" cy="6" rx="5" ry="1.8" fill="#684129"/><path stroke="#b88049" fill="none" d="M4 11q4 3 8 0"/></svg>',}),
-    raw_rice: Object.freeze({id:"raw_rice",name:"生米饭",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"在熔炼炉烧制可获得熟米饭",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#986239" stroke="#573922" d="M1 7h14l-2 6H3Z"/><ellipse cx="8" cy="7" rx="7" ry="3" fill="#c89a65"/><ellipse cx="8" cy="7" rx="5" ry="2" fill="#a78e62"/><path stroke="#e9d7a6" stroke-width="1.2" d="m4 7 2-1m1 2 1-2m2 1 2 1m-2-3 2 1"/></svg>',}),
+    raw_rice: Object.freeze({id:"raw_rice",smeltsTo:"cooked_rice",name:"生米饭",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"在熔炼炉烧制可获得熟米饭",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#986239" stroke="#573922" d="M1 7h14l-2 6H3Z"/><ellipse cx="8" cy="7" rx="7" ry="3" fill="#c89a65"/><ellipse cx="8" cy="7" rx="5" ry="2" fill="#a78e62"/><path stroke="#e9d7a6" stroke-width="1.2" d="m4 7 2-1m1 2 1-2m2 1 2 1m-2-3 2 1"/></svg>',}),
     bread: Object.freeze({id:"bread",name:"面包",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"味道看起来不错的干粮",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#ae652d" stroke="#714025" d="M1 10Q0 4 6 3q6-3 9 3v6Q8 16 1 13Z"/><path fill="#d89b4c" d="M2 10Q1 5 7 4q5-2 7 3v3Q8 13 2 12Z"/><path stroke="#f5d28a" stroke-width="1.5" d="m5 5-2 3m6-4L6 8m6-3-2 3"/></svg>',edible:Object.freeze({satiety:50})}),
     cooked_rice: Object.freeze({id:"cooked_rice",name:"熟米饭",kind:"material",maxStack:MATERIAL_MAX_STACK,description:"好香啊这米饭，迫不及待想吃了啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊",icon:'<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#986239" stroke="#573922" d="M1 8h14l-2 5H3Z"/><ellipse cx="8" cy="8" rx="7" ry="2.5" fill="#c89a65"/><path fill="#fff4db" stroke="#d9d5bd" stroke-width=".5" d="M2 8Q2 5 5 5Q5 2 8 4Q11 2 12 5Q15 5 14 8Z"/><path stroke="#d6d9ce" d="m5 6 1 1m2-2 1 1m2 0 1 1"/><path fill="none" stroke="#d9e5da" stroke-width=".6" d="M5 3Q3 2 5 0m5 3q-2-1 0-3"/></svg>',edible:Object.freeze({satiety:70,returnItem:"wood_bowl"})}),
     lucian_holy_gun:Object.freeze({id:"lucian_holy_gun",name:"卢锡安的圣枪",kind:"equipment",maxStack:1,maxDurability:5,skill:"culling",description:"卢锡安的圣枪，超级强大的武器，按对应键释放技能，按 Tab 更改键位。7秒内发射200颗子弹，每颗子弹伤害10，生存模式冷却20秒",icon:'<svg viewBox="0 0 16 16"><path fill="#243448" stroke="#101d2b" d="M2 2h12v4H9v8H5V6H2z"/><path fill="#c4d5df" d="M2 2h12v2H2zm4 5h2v6H6z"/><path fill="#58cfff" d="M11 3h4v2h-4z"/><path fill="#7795ad" d="M3 5h7v2H3z"/></svg>'}),
@@ -513,7 +514,7 @@
       icon: makeWoolIcon(),
     }),
     raw_pork: Object.freeze({
-      id: "raw_pork", name: "生猪肉", kind: "material", maxStack: MATERIAL_MAX_STACK,
+      id: "raw_pork", smeltsTo: "cooked_pork", name: "生猪肉", kind: "material", maxStack: MATERIAL_MAX_STACK,
       description: "看起来可以吃，小心食物中毒",
       edible: Object.freeze({ satiety: 30, poisonChance: 0.7, slowFactor: 0.5, slowHours: 2, indigestion: true }),
       icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#d68489" d="M3 4h9v2h2v6H3z"/><path fill="#f4c4b9" d="M4 5h7v2H6v4H4z"/><rect x="8" y="8" width="4" height="2" fill="#b45f6b"/></svg>',
@@ -525,7 +526,7 @@
       icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#a65e38" d="M3 4h9v2h2v6H3z"/><path fill="#d69b60" d="M4 5h7v2H6v4H4z"/><path fill="#603622" d="M8 7h1v4H8zm3 0h1v4h-1z"/></svg>',
     }),
     animal_manure: Object.freeze({
-      id: "animal_manure", name: "动物粪便", kind: "material", maxStack: MATERIAL_MAX_STACK,
+      id: "animal_manure", worldUse: "fertilize", name: "动物粪便", kind: "material", maxStack: MATERIAL_MAX_STACK,
       description: "可以加速作物生长",
       edible: Object.freeze({satiety:10,manureDietHours:24}),
       icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#725039" d="M2 10h2V7h3V4h3v3h2v3h2v3H2z"/><path fill="#a07b4a" d="M5 8h5v1H5zm-1 3h7v1H4z"/></svg>',
@@ -538,6 +539,7 @@
     }),
     raw_mutton: Object.freeze({
       id: "raw_mutton",
+      smeltsTo: "cooked_mutton",
       name: "生羊腿",
       kind: "material",
       maxStack: MATERIAL_MAX_STACK,
@@ -547,6 +549,7 @@
     }),
     algorithm_chicken_leg: Object.freeze({
       id: "algorithm_chicken_leg",
+      smeltsTo: "cooked_algorithm_chicken_leg",
       name: "斌神培育的算法鸡腿",
       kind: "material",
       maxStack: MATERIAL_MAX_STACK,
@@ -594,6 +597,7 @@
     }),
     creation_scroll: Object.freeze({
       id: "creation_scroll",
+      worldUse: "creationScroll",
       name: "创世卷轴",
       kind: "equipment",
       maxStack: MATERIAL_MAX_STACK,
@@ -649,6 +653,140 @@
   });
 
   // Crafting recipes. `costs` maps itemId → required count.
+  const additions = {};
+  const recipes = [];
+  function addItem(id, name, description, art, properties = {}, costs) {
+    const icon = art.startsWith("<svg") ? art : '<svg viewBox="0 0 16 16">' + art + '</svg>';
+    additions[id] = Object.freeze({id,name,description,icon,caveIcon:true,
+      kind:properties.maxDurability ? "equipment" : "material",maxStack:properties.maxDurability ? 1 : 64,...properties});
+    if (costs) recipes.push(Object.freeze({id:"recipe_"+id,output:id,count:1,costs:Object.freeze(costs)}));
+  }
+  for (const mineral of Wilds.MINERALS) {
+    const {id,name,color,tier}=mineral;
+    addItem(id,name,"至少需要"+({2:"石",3:"铁",6:"钻石"})[tier]+"镐开采",
+      '<path stroke="#151426" fill="'+color+'" d="'+mineral.cut[0]+'"/><path fill="#eefaffaa" d="'+mineral.cut[1]+'"/>');
+  }
+  const tools = {
+    pickaxe:["镐","挖掘3×3范围内的岩石或矿物",3],
+    axe:["斧头","砍伐3×3范围内的树木",3],
+    shovel:["铲子","挖掘5×5范围内的土块或沙子",1],
+    hoe:["锄头","开垦3×3范围内的草地",2],
+  };
+  const toolFlavor = {
+    iron: {
+      pickaxe: "铁镐结实耐用，凿起矿来叮当响。",
+      axe: "斧刃锋利，斧柄也耐用。砍柴前先想好木料往哪儿堆。",
+      shovel: "铲头厚实，挖土掘沙都很顺手，也挺耐用。",
+      hoe: "趁手又耐用，开垦完菜地，腰倒是先酸了。",
+    },
+    gold: {
+      pickaxe: "凿矿飞快，镐尖却磨得让人心疼。",
+      axe: "树倒得快，斧刃钝得也快。",
+      shovel: "挖沙快得像赶潮，金铲头可经不起久磨。",
+      hoe: "开荒是把快手，就是有点娇贵。",
+    },
+    platinum: {
+      pickaxe: "镐尖坚硬，很耐磨。矿灯换了好几盏，它还在叮当响。",
+      axe: "砍柴利落，格外耐用。木屋盖好了，斧刃还泛着银光。",
+      shovel: "铲起砂土来干净利落，久经磨砺的铲面还能照出人影。",
+      hoe: "开垦省力，十分耐用。锄过一季又一季，刃口依旧雪亮。",
+    },
+    diamond: {
+      pickaxe: "晶蓝镐尖极其耐磨，连黑曜石也凿得动。",
+      axe: "伐木如切瓜，锋刃经久不钝。眨个眼，又多了一堆木料。",
+      shovel: "掘土如飞，极其耐磨。铲头还没磨花，背包先装满了。",
+      hoe: "开垦飞快，极其耐用。地都翻完了，种子还够吗？",
+    },
+  };
+  for(const [metal,label,tier,life,speed] of [
+    ["iron","铁",3,2,1.5],["gold","金",4,.5,3],["platinum","铂金",5,4,1.5],["diamond","钻石",6,6,3]
+  ]) {
+    const blade=BASE_ITEMS.stone_sword;
+    const goldBlade=metal==="gold";
+    const damage=({iron:30,gold:60,platinum:40,diamond:40})[metal];
+    const tint=Wilds.MINERALS.find(m=>m.id===metal).color;
+    const swordArt=blade.icon.replaceAll("#94968a",tint).replaceAll("#cbc9b6","#f6ffff").replaceAll("#5f6259",tint);
+    const flavor={iron:"锻打成形的铁刃，轻巧耐用。",gold:"鎏金剑锋，锐利却易损。",
+      platinum:"铂金长剑，锋刃经久不钝。",diamond:"晶蓝剑刃，适合长途探险。"};
+    const skillText=goldBlade?"按对应键释放金光斩，对面前宽3格、长5格内的所有生物和怪物造成50点伤害，消耗5耐久，冷却8秒。按Tab更改键位。":"";
+    addItem(metal+"_sword",label+"剑",flavor[metal]+"普通攻击造成"+damage+"点伤害。"+skillText,swordArt,
+      {toolType:"sword",maxDurability:blade.maxDurability*life,attackBonus:damage-5,skill:goldBlade?"goldSlash":undefined},
+      {wood:2,[metal]:4});
+    for(const [type,[suffix,action,cost]] of Object.entries(tools)) {
+      const base=BASE_ITEMS["stone_"+type], gold=metal==="gold";
+      const color=Wilds.MINERALS.find(m=>m.id===metal).color;
+      const art=base.icon.replaceAll("#94968a",color).replaceAll("#cbc9b6","#fffde5").replaceAll("#5f6259",color+"99");
+      const description = toolFlavor[metal][type] + (gold
+        ? "按对应键立即"+action+"，消耗5耐久，冷却10秒。按Tab更改键位。"
+        : "");
+      addItem(metal+"_"+type,label+suffix,description,art,{toolType:type,tier,
+        speedMultiplier:base.speedMultiplier*speed,maxDurability:base.maxDurability*life,
+        attackBonus:base.attackBonus||0,skill:gold?"harvest":undefined},{wood:2,[metal]:cost});
+    }
+  }
+  addItem("ancient_gem","远古宝石","连接其他星球的神秘宝石",
+    `<svg class="ancient-gem" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#18092f" stroke="#ad79ff" stroke-width="1.6" d="M25 2 40 14 38 32 23 46 8 34 9 16Z"/>
+      <path fill="#45207d" d="M25 3 19 16 10 17Z"/>
+      <path fill="#8e55ec" d="M25 3 27 11 19 16Z"/>
+      <path fill="#32105c" d="M25 3 39 14 31 18 27 11Z"/>
+      <path fill="#552592" d="M10 17 19 16 14 29 9 33Z"/>
+      <path fill="#270c47" d="M39 14 37 32 31 28 31 18Z"/>
+      <path fill="#6c2cc0" d="M37 32 23 45 31 28Z"/>
+      <path fill="#401274" d="M9 33 14 29 23 45Z"/>
+      <path fill="#250945" d="M19 16 27 11 31 18 31 28 23 39 14 29Z"/>
+      <path fill="none" stroke="#9352ec" stroke-width="1.2" d="M10 17 19 16 25 3M39 14 31 18 27 11M37 32 31 28 23 40 14 29 9 33"/>
+      <g class="gem-light">
+        <circle cx="23" cy="24" r="11" fill="#7f21ff" opacity=".22"/>
+        <circle cx="23" cy="24" r="7" fill="#ae43ff" opacity=".36"/>
+        <path fill="#bf68ff" d="M27 10 27 20 37 20 27 26 21 39 20 28 11 27 20 22Z"/>
+        <path fill="#f4dfff" d="M27 12 25 22 34 21 25 25 21 35 22 26 13 27 21 23Z"/>
+        <circle cx="23.5" cy="24" r="2.1" fill="#fff"/>
+      </g>
+      <path fill="none" stroke="#e2c8ff" stroke-width="1.6" d="M10 22 10 17 19 9M37 28 37 32 31 37"/>
+      <path fill="#f4dfff" d="M40 2 41 6 45 7 41 8 40 12 39 8 35 7 39 6ZM5 25 6 28 9 29 6 30 5 33 4 30 1 29 4 28Z"/>
+    </svg>`);
+  addItem("dungeon_wall","地牢墙","地牢中雕刻着古老纹饰的石墙",
+    '<path fill="#40364f" stroke="#937f99" d="M1 2H15V14H1Z"/><path stroke="#e9af66" fill="none" d="M8 3L12 8L8 13L4 8Z"/>',{placeType:"dungeon_wall"});
+  addItem("monster_cage","刷怪笼","地牢中召唤怪物的牢笼，破坏后不会掉落",
+    '<path fill="#19142e" stroke="#77637f" d="M1 2H15V14H1Z"/><circle cx="8" cy="8" r="4" fill="#d751ff"/><path stroke="#998999" d="M4 2V14M8 2V14M12 2V14"/>',{placeType:"monster_cage"});
+  addItem("life_necklace","生命项链","佩戴后生命上限增加30，耐久10个游戏日。",
+    '<path fill="none" stroke="#ffd27a" d="M2 1Q1 9 8 10Q15 9 14 1"/><path fill="#1fcb90" stroke="#f6d284" d="M8 7L12 10L8 15L4 10Z"/><path fill="#bcffe4" d="M8 8L6 10L8 12Z"/>',
+    {passive:"health",maxDurability:3000,healthBonus:30},{malachite:3,gold:2});
+  addItem("jade_shield","翡翠护盾","佩戴后受到的攻击伤害降低50%，可抵挡50次攻击。",
+    '<path fill="#166b58" stroke="#ffd484" d="M8 1L15 4L13 11L8 15L3 11L1 4Z"/><path fill="#54edba" d="M8 3L13 5L11 10L8 13Z"/><path fill="#e0ffda" d="M8 4L10 8L8 11L6 8Z"/>',
+    {passive:"shield",maxDurability:50},{malachite:5,carbide:3});
+  addItem("revival_armor","复活甲","佩戴后死亡时化为十字架，3秒后原地满血复活，保留物品。可触发20次，冷却1个游戏日。冷却期间死亡正常掉落。",
+    `<svg viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="22" r="16" fill="#123333" stroke="#b07a36" stroke-width="2"/>
+      <circle cx="24" cy="22" r="13.5" fill="none" stroke="#f2cd79"/>
+      <g stroke="#80602c" stroke-linejoin="round" stroke-width="1.1">
+        <path fill="#b98540" d="M19 22 5 18Q6 32 17 36L14 29 20 31ZM29 22 43 18Q42 32 31 36L34 29 28 31Z"/>
+        <path fill="#f5d282" d="M19 21 3 14Q4 28 16 30L11 24 19 26ZM29 21 45 14Q44 28 32 30L37 24 29 26Z"/>
+        <path fill="#fff6d5" d="M19 19Q9 17 1 10Q3 22 18 23ZM29 19Q39 17 47 10Q45 22 30 23Z"/>
+      </g>
+      <path fill="#e6a642" stroke="#603d1e" stroke-width="2" d="M24 1 30 8 28 16 33 14 38 20 33 26 28 24 30 37 24 46 18 37 20 24 15 26 10 20 15 14 20 16 18 8Z"/>
+      <path fill="#fff4c1" d="M24 3 24 43 20 36 22 22 15 24 12 20 15 16 22 18 20 8Z"/>
+      <path fill="#ffdc81" d="M24 3 28 8 26 18 33 16 36 20H24Z"/>
+      <path fill="#075548" stroke="#fff0aa" stroke-width="1.7" d="M24 10 32 20 24 31 16 20Z"/>
+      <path fill="#16c99c" d="M24 13 29 20 24 27 19 20Z"/>
+      <path fill="#beffdf" d="M24 13V20H19Z"/>
+    </svg>`,
+    {passive:"revive",maxDurability:20},{malachite:5,diamond:2,iron:10,wood:10});
+  addItem("marble_floor","白色大理石砖","高级装饰地板",
+    '<path fill="#879397" d="M1 2H15V15H1Z"/><path fill="#f6f5eb" d="M1 1H15V13H1Z"/><path stroke="#c0cbd2" fill="none" d="M1 10L7 7L9 3L14 1M7 7L12 9L15 7"/>',
+    {placeType:"wood_floor"},{calcium:2,rock:1});
+  addItem("lantern","灯笼","放在首饰栏可照亮周围，耐久3个游戏日，睡眠跳过的时间不消耗耐久。",
+    '<path stroke="#e69a41" fill="none" d="M5 5V2H11V5"/><path fill="#79412c" stroke="#34202a" d="M3 5H13V14H3Z"/><path fill="#ff9d22" d="M4 6H12V13H4Z"/><path fill="#fff6a0" d="M6 7H10V12H6Z"/><path stroke="#ffd270" d="M2 5H14M2 14H14"/>',
+    {passive:"light",maxDurability:900},{sulfur:2,wood:2});
+  addItem("yuanrong_crossbow","元戎精械弩","极其强大的远程武器",
+    '<path fill="#784125" stroke="#321e18" d="M6 5H10V15H6Z"/><path d="M1 7L3 4H13L15 7L10 6H6Z" fill="#edb34f" stroke="#603721"/><path stroke="#c7d8e4" d="M1 8L8 12L15 8M5 1V8M8 1V10M11 1V8"/><path fill="#ffe08e" d="M6 10H10V12H6Z"/>',
+    {maxDurability:60,weaponType:"bow",volleySize:3,attackDamage:60,attackBonus:0},
+    {sulfur:4,carbide:4,brass:3,iron:10});
+  addItem("water_gun","水枪","可以呲水的玩具，具体用途玩家自行实验",
+    '<path fill="#17c4ef" stroke="#125788" d="M1 5H13V9H8L6 14H3L4 9H1Z"/><path fill="#ff943d" d="M12 5H16V8H12ZM2 2H9V5H2Z"/><path stroke="#c7ffff" d="M3 7H10"/>',
+    {maxDurability:100,skill:"waterJet"},{iron:5,brass:3,carbide:3,rock:8});
+  const ITEMS=Object.freeze({...BASE_ITEMS,...additions});
   const RECIPES = Object.freeze([
     Object.freeze({ id: "recipe_enderman_portal", output: "enderman_portal", count: 1, costs: Object.freeze({ enderman_portal_fragment: 4 }) }),
 Object.freeze({id:"recipe_wood_hoe",output:"wood_hoe",count:1,costs:Object.freeze({wood:5})}),
@@ -682,7 +820,7 @@ Object.freeze({id:"recipe_raw_rice",output:"raw_rice",count:1,costs:Object.freez
     Object.freeze({ id: "recipe_wood_bow", output: "wood_bow", count: 1, costs: Object.freeze({ silk: 2, wood: 8 }) }),
     Object.freeze({ id: "recipe_storage_chest", output: "storage_chest", count: 1, costs: Object.freeze({ wood: 8 }) }),
     Object.freeze({ id: "recipe_furnace", output: "furnace", count: 1, costs: Object.freeze({ rock: 8 }) }),
-  ]);
+    ...recipes,  ]);
 
   function itemTypeLabel(item) {
     return item.kind === "equipment" ? "装备" : "材料";
@@ -705,11 +843,13 @@ Object.freeze({id:"recipe_raw_rice",output:"raw_rice",count:1,costs:Object.freez
     constructor(itemDefinitions) {
       this.items = itemDefinitions || ITEMS;
       this.equipment = new Array(EQUIPMENT_SLOT_COUNT).fill(null);
+      this.accessories = new Array(5).fill(null);
       this.backpack = new Array(BACKPACK_SLOT_COUNT).fill(null);
     }
 
     getSlots(area) {
       if (area === "equipment") return this.equipment;
+      if (area === "accessories") return this.accessories;
       if (area === "backpack") return this.backpack;
       return null;
     }
@@ -723,6 +863,7 @@ Object.freeze({id:"recipe_raw_rice",output:"raw_rice",count:1,costs:Object.freez
     setSlot(area, index, stack) {
       const slots = this.getSlots(area);
       if (!slots || index < 0 || index >= slots.length) return false;
+      if(area==="accessories" && stack && !this.validAccessory(stack,index)) return false;
       slots[index] = stack;
       return true;
     }
@@ -731,14 +872,23 @@ Object.freeze({id:"recipe_raw_rice",output:"raw_rice",count:1,costs:Object.freez
       return this.setSlot(area, index, null);
     }
 
+    validAccessory(stack,index,other=-1) {
+      return !stack || (this.itemDefinition(stack.itemId)?.passive && !this.accessories.some(
+        (s,i)=>i!==index && i!==other && s?.itemId===stack.itemId));
+    }
+
     swap(from, to) {
       if (!from || !to) return false;
       if (from.area === to.area && from.index === to.index) return false;
 
       const a = this.getSlot(from.area, from.index);
       const b = this.getSlot(to.area, to.index);
-      if (!this.setSlot(from.area, from.index, b)) return false;
-      if (!this.setSlot(to.area, to.index, a)) return false;
+      const src=this.getSlots(from.area), dst=this.getSlots(to.area);
+      if(!src || !dst || !(from.index in src) || !(to.index in dst)) return false;
+      if(from.area==="accessories" && !this.validAccessory(b,from.index,src===dst?to.index:-1)) return false;
+      if(to.area==="accessories" && !this.validAccessory(a,to.index,src===dst?from.index:-1)) return false;
+      src[from.index]=b;
+      dst[to.index]=a;
       return true;
     }
 
@@ -923,6 +1073,7 @@ Object.freeze({id:"recipe_raw_rice",output:"raw_rice",count:1,costs:Object.freez
       equipment: EQUIPMENT_ICON,
     }),
     INVENTORY_LAYOUT: Object.freeze({
+      accessories: 5,
       equipment: EQUIPMENT_SLOT_COUNT,
       backpackColumns: BACKPACK_COLUMNS,
       backpackRows: BACKPACK_ROWS,
