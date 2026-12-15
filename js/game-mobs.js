@@ -58,6 +58,10 @@
         portalOwner: null,
         waterDeathRemaining: null,
         waterDeathSource: null,
+        approachingPlayer: false,
+        approachDecisionAt: 0,
+        approachDetourUntil: 0,
+        approachDetourSign: 0,
         hitFlashUntil: 0,
         dying: false,
         deathStartedAt: 0,
@@ -208,9 +212,15 @@
       return null;
     },
 
+    mobDensityScale() {
+      return this.isHardcore?.() ? 2 : 1;
+    },
+
     spawnAquaticPopulation() {
       const S = CONFIG.TILE_SIZE;
-      for (const [type, limit] of [["small_fish", 6], ["shark", 2]]) {
+      const scale = this.mobDensityScale();
+      for (const [type, baseLimit] of [["small_fish", 6], ["shark", 2]]) {
+        const limit = baseLimit * scale;
         if (this.mobs.filter(m => m.type === type && !m.dying).length >= limit || Math.random() > 0.55) continue;
         for (let attempt = 0; attempt < 40; attempt++) {
           const angle = Math.random() * Math.PI * 2, radius = 13 + Math.random() * (CONFIG.MOB_ACTIVE_RADIUS - 13);
@@ -232,10 +242,11 @@
       if (!cage || this.placedObjects.get(cage.storageKey) !== cage) return;
       // Count the whole map, including monsters that have wandered out of the room.
       // Death and distance cleanup release slots without a separate counter.
+      const cageLimit = CAGE_LIVE_LIMIT * this.mobDensityScale();
       let alive = 0;
       for (const mob of this.mobs) {
         if (mob.fromCage === cage.id && !mob.dying && mob.health > 0) alive++;
-        if (alive >= CAGE_LIVE_LIMIT) return;
+        if (alive >= cageLimit) return;
       }
       room.timer -= dt;
       if (room.timer > 1e-8) return;
@@ -257,10 +268,11 @@
 
     updateSpawner(dt) {
       this.updateCage(dt);
-      if (this.world?.depth && this.world.quietUntil > this.clock.day * 24 + this.clock.hours) return;
+      if (this.world?.depth && !this.isHardcore?.() && this.world.quietUntil > this.clock.day * 24 + this.clock.hours) return;
       this.mobSpawnTimer -= dt;
       if (this.mobSpawnTimer > 0) return;
-      this.mobSpawnTimer = 0.8;
+      const scale = this.mobDensityScale();
+      this.mobSpawnTimer = 0.8 / scale;
       if (!this.world?.depth) this.spawnAquaticPopulation();
 
       let visibleAnimals = 0;
@@ -277,21 +289,26 @@
         }
       }
 
+      const animalTarget = this.animalTarget * scale;
+      const monsterTarget = this.monsterTarget * scale;
+      const caveMonsterCap = this.isHardcore?.() ? 15 : 2;
+      const monsterVisibleTarget = this.world?.depth ? Math.max(monsterTarget, caveMonsterCap) : monsterTarget;
+
       if (
-        !this.world?.depth && visibleAnimals < this.animalTarget &&
-        totalAnimals < this.animalTarget * 2 &&
+        !this.world?.depth && visibleAnimals < animalTarget &&
+        totalAnimals < animalTarget * 2 &&
         Math.random() < 0.85
       ) {
         const spot = this.findMobSpawnTile(false);
         if (spot) {
-          const types = ["sheep", "algorithm_chicken", "pig"];
+          const types = ["sheep", "algorithm_chicken", "pig", "cow"];
           this.spawnMob(types[Math.floor(Math.random() * types.length)], spot.tx, spot.ty);
         }
       }
 
       if (
-        visibleMonsters < this.monsterTarget &&
-        totalMonsters < (this.world?.depth ? 2 : this.monsterTarget * 2) &&
+        visibleMonsters < monsterVisibleTarget &&
+        totalMonsters < (this.world?.depth ? caveMonsterCap : monsterTarget * 2) &&
         Math.random() < 0.8
       ) {
         const spot = this.findMobSpawnTile(true);
@@ -311,13 +328,14 @@
       const night = this.lucianNightKey();
       const available = !this.lucianSpawnNights?.has(night) && !(night === 1 && !this.firstNightLucianSpawned);
       const allowEnderman = options?.allowEnderman !== false;
-      const total = 23 + (allowEnderman ? 4 : 0) + (available ? 1 : 0);
+      const total = 27 + (allowEnderman ? 4 : 0) + (available ? 1 : 0);
       let roll = Math.random() * total;
       if (roll < 10) return "zombie";
       if ((roll -= 10) < 8) return "savage_archer";
       if ((roll -= 8) < 5) return "spider";
+      if ((roll -= 5) < 4) return "nailong";
       if (allowEnderman) {
-        if ((roll -= 5) < 4) return "enderman";
+        if ((roll -= 4) < 4) return "enderman";
         return "dark_lucian";
       }
       return "dark_lucian";
@@ -492,13 +510,13 @@
       }
 
       // Slide around obstacles instead of freezing against them.
-      if (this.creaturePathClear(mob.x, mob.y, nextX, mob.y, (x, y) => this.mobCanOccupy(x, y, mob))) {
+      if (Math.abs(stepX) > 1e-6 && this.creaturePathClear(mob.x, mob.y, nextX, mob.y, (x, y) => this.mobCanOccupy(x, y, mob))) {
         mob.x = nextX;
         mob.lastSafeX = nextX;
         mob.lastSafeY = mob.y;
         return true;
       }
-      if (this.creaturePathClear(mob.x, mob.y, mob.x, nextY, (x, y) => this.mobCanOccupy(x, y, mob))) {
+      if (Math.abs(stepY) > 1e-6 && this.creaturePathClear(mob.x, mob.y, mob.x, nextY, (x, y) => this.mobCanOccupy(x, y, mob))) {
         mob.y = nextY;
         mob.lastSafeX = mob.x;
         mob.lastSafeY = nextY;
@@ -726,13 +744,19 @@
           const hardcore = Boolean(this.isHardcore?.());
           mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob) && (hardcore || (mob.type === "shark" && mob.provoked));
           if (mob.aggro) {
+            this.clearHardcoreApproach(mob);
             if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
             else if (now >= mob.attackAt) {
               mob.attackAt = now + 1000;
               this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 5, mob);
             }
-          } else if (!hardcore && now < mob.fleeUntil) this.moveMob(mob, -dx, -dy, dt);
-          else this.wanderMob(mob, now, dt);
+          } else if (this.shouldHardcoreApproach(mob, distance)) {
+            this.hardcoreApproachMob(mob, dx, dy, now, dt);
+          } else {
+            this.clearHardcoreApproach(mob);
+            if (!hardcore && now < mob.fleeUntil) this.moveMob(mob, -dx, -dy, dt);
+            else this.wanderMob(mob, now, dt);
+          }
         } else if (mob.monster) {
           if (mob.type === "enderman" && !mob.provoked && this.endermanHovered(mob, gaze)) mob.provoked = true;
           mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob) && (mob.type !== "enderman" || mob.provoked);
@@ -742,6 +766,7 @@
             continue;
           }
           if (mob.aggro) {
+            this.clearHardcoreApproach(mob);
             const tileDistance = distance / CONFIG.TILE_SIZE;
             if (mob.type === "enderman" && this.tryEndermanBlink(mob, now)) {
               continue;
@@ -771,21 +796,33 @@
             }
           } else {
             if (mob.culling) this.updateCulling(mob, dt);
-            if (mob.firstNightHunter && this.canMonsterAggro(mob) && !mob.culling && mob.cullingCooldown <= 0) this.moveMob(mob, dx, dy, dt);
-            else if (mob.type !== "dark_lucian") this.wanderMob(mob, now, dt);
+            if (mob.firstNightHunter && this.canMonsterAggro(mob) && !mob.culling && mob.cullingCooldown <= 0) {
+              this.clearHardcoreApproach(mob);
+              this.moveMob(mob, dx, dy, dt);
+            } else if (this.shouldHardcoreApproach(mob, distance)) {
+              this.hardcoreApproachMob(mob, dx, dy, now, dt);
+            } else {
+              this.clearHardcoreApproach(mob);
+              if (mob.type !== "dark_lucian") this.wanderMob(mob, now, dt);
+            }
           }
         } else if (this.isHardcore?.()) {
           mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob);
           if (mob.aggro) {
+            this.clearHardcoreApproach(mob);
             if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
             else if (now >= mob.attackAt) {
               mob.attackAt = now + 1000;
               this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 5, mob);
             }
+          } else if (this.shouldHardcoreApproach(mob, distance)) {
+            this.hardcoreApproachMob(mob, dx, dy, now, dt);
           } else {
+            this.clearHardcoreApproach(mob);
             this.wanderMob(mob, now, dt);
           }
         } else {
+          this.clearHardcoreApproach(mob);
           if (now < mob.fleeUntil) {
             this.moveMob(mob, -dx, -dy, dt);
           } else {
@@ -858,6 +895,53 @@
       return false;
     },
 
+    clearHardcoreApproach(mob) {
+      mob.approachingPlayer = false;
+      mob.approachDetourUntil = 0;
+      mob.approachDetourSign = 0;
+    },
+
+    shouldHardcoreApproach(mob, distance) {
+      return Boolean(
+        this.isHardcore?.() &&
+        !this.isDead &&
+        distance > CONFIG.TILE_SIZE * 1.15 &&
+        distance <= CONFIG.HARDCORE_APPROACH_RADIUS * CONFIG.TILE_SIZE
+      );
+    },
+
+    hardcoreApproachMob(mob, dx, dy, now, dt) {
+      const distance = Math.hypot(dx, dy) || 1;
+      const baseAngle = Math.atan2(dy, dx);
+      const detouring = (mob.approachDetourUntil || 0) > now;
+      const facingAway = (mob.dirX * dx + mob.dirY * dy) <= 0;
+      if (!detouring && (!mob.approachingPlayer || now >= (mob.approachDecisionAt || 0) || facingAway)) {
+        const offset = (Math.random() - 0.5) * (Math.PI / 3);
+        mob.dirX = Math.cos(baseAngle + offset);
+        mob.dirY = Math.sin(baseAngle + offset);
+        mob.approachDecisionAt = now + 600 + Math.random() * 600;
+        mob.approachingPlayer = true;
+      }
+      const prevX = mob.x;
+      const prevY = mob.y;
+      const moved = this.moveMob(mob, mob.dirX, mob.dirY, dt);
+      const expectedStep = mob.speed * dt * this.weatherSpeed(mob);
+      const forwardProgress = ((mob.x - prevX) * dx + (mob.y - prevY) * dy) / distance;
+      const stalledTowardPlayer = !detouring && expectedStep > 1e-6 && forwardProgress < expectedStep * 0.25;
+      if (!moved || stalledTowardPlayer) {
+        if (detouring && !moved && mob.approachDetourSign) mob.approachDetourSign *= -1;
+        else if (!mob.approachDetourSign) mob.approachDetourSign = Math.random() < 0.5 ? 1 : -1;
+        const detourAngle = baseAngle + mob.approachDetourSign * (Math.PI / 2);
+        mob.dirX = Math.cos(detourAngle);
+        mob.dirY = Math.sin(detourAngle);
+        mob.approachDetourUntil = now + 900;
+        mob.approachDecisionAt = mob.approachDetourUntil;
+        mob.approachingPlayer = true;
+      } else if (!detouring) {
+        mob.approachDetourSign = 0;
+      }
+    },
+
     wanderMob(mob, now, dt) {
       if (now >= mob.nextDecisionAt) {
         mob.nextDecisionAt = now + 900 + Math.random() * 1800;
@@ -874,9 +958,9 @@
       if (!mob || mob.dying || mob.portalFrozen) return;
       mob.dying = true;
       this.audio?.cue?.(mob.monster ? "monsterDeath" : "animalDeath", mob);
-      if (this.world?.depth && mob.monster && !mob.fromCage && ["player", "smite", "ignite"].includes(source)) {
+      if (this.world?.depth && !this.isHardcore?.() && mob.monster && !mob.fromCage && ["player", "smite", "ignite"].includes(source)) {
         this.world.kills = (this.world.kills || 0) + 1;
-        if (this.world.kills === 2) {
+        if (this.world.kills >= 2) {
           this.world.kills = 0;
           this.world.quietUntil = this.clock.day * 24 + this.clock.hours + 6;
         }

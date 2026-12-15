@@ -115,9 +115,10 @@
 
   // Animals keep their individual idle calls but share the original hurt sample.
   for (const [species,pitch,color] of [
-    ["sheep",355,.52],["pig",173,.68],["algorithm_chicken",740,.37],
+    ["sheep",355,.52],["pig",173,.68],["cow",118,.64],["algorithm_chicken",740,.37],
     ["small_fish",663,0],["shark",83,0],["spider",887,.47],
-    ["savage_archer",193,.52],["zombie",108,.72],["dark_lucian",248,.32],["enderman",464,.21]
+    ["savage_archer",193,.52],["zombie",108,.72],["dark_lucian",248,.32],["enderman",464,.21],
+    ["nailong",530,.41]
   ]) {
     const aquatic = !color;
     const call = [
@@ -129,7 +130,9 @@
     if(species==="spider") call.push(...grit(3750,4));
     if(species==="enderman") call.push(tone(217,722,.29,.055,.06));
     if(species==="pig") call.push(tap(130,.19,.095));
-    if (["sheep","pig","algorithm_chicken","small_fish","shark"].includes(species)) {
+    if(species==="cow") call.push(tone(104,88,.24,.065,.12,color));
+    if(species==="nailong") call.push(tone(690,420,.16,.075,.07,color));
+    if (["sheep","pig","cow","algorithm_chicken","small_fish","shark"].includes(species)) {
       group("ambient",{["idle_"+species]:call.map(l=>({...l,level:l.level*.42,length:l.length*1.5}))});
     } else {
       group("combat",{["hurt_"+species]:call});
@@ -262,7 +265,7 @@
       if(!voice) return;
       const clip=voice.clip;
       // The original stereo WAV peaks around 0.42 RMS over 80 ms.
-      clip.volume=.078*level*(voice.pan ? 1 : this.animalVolume*voice.master.gain.value);
+      clip.volume=Math.min(1,.16*level*(voice.pan ? 1 : this.animalVolume*voice.master.gain.value));
       if(voice.pan) voice.pan.pan.value=pan;
       clip.currentTime=0;
       this.next.set("animalHurt",now+.16);

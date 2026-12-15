@@ -860,6 +860,10 @@
       ctx.drawImage(this.playerOcclusionCanvas, 0, 0);
     },
 
+    mobHealthBarColor(mob) {
+      return (mob.monster || this.hardcore) ? "#c96b56" : "#8ac56d";
+    },
+
     drawMobs(mobs, camX, camY, time) {
       const ctx = this.ctx;
       for (const mob of mobs) {
@@ -915,7 +919,7 @@
           ctx.fillStyle = "rgba(5, 10, 7, 0.72)";
           const healthY = sy - (mob.type === "enderman" ? 35 : 18);
           ctx.fillRect(sx - width / 2, healthY, width, 3);
-          ctx.fillStyle = mob.monster ? "#c96b56" : "#8ac56d";
+          ctx.fillStyle = this.mobHealthBarColor(mob);
           ctx.fillRect(sx - width / 2, healthY, width * (mob.health / mob.maxHealth), 3);
         }
         if (!mob.dying && mob.inDeepWater && !mob.aquatic) {
@@ -942,6 +946,8 @@
         this.drawChicken(0, 0, time);
       } else if (mob.type === "pig") {
         this.drawPig(0, 0);
+      } else if (mob.type === "cow") {
+        this.drawCow(0, 0);
       } else if (mob.type === "spider") {
         this.drawSpider(0, 0, time);
       } else if (mob.type === "zombie") {
@@ -950,6 +956,8 @@
         this.drawArcher(0, 0);
       } else if (mob.type === "dark_lucian") {
         this.drawDarkLucian(0, 0, Boolean(mob.culling));
+      } else if (mob.type === "nailong") {
+        this.drawNailong(0, 0, time);
       }
     },
 
@@ -982,6 +990,39 @@
       ctx.fillRect(x + 7, y - 3, 1, 2);
       ctx.fillStyle = "#d88e98";
       ctx.fillRect(x - 12, y - 3, 4, 2); ctx.fillRect(x - 12, y - 5, 2, 3);
+    },
+
+    drawCow(x, y) {
+      const ctx = this.ctx;
+      // 四条黑白花腿与黑色牛蹄
+      ctx.fillStyle = "#2b2928";
+      ctx.fillRect(x - 7, y + 4, 3, 5); ctx.fillRect(x + 4, y + 4, 3, 5);
+      ctx.fillStyle = "#ece7da";
+      ctx.fillRect(x - 7, y + 4, 3, 2); ctx.fillRect(x + 4, y + 4, 3, 2);
+      // 牛身底色与奶牛花斑
+      ctx.fillStyle = "#ece7da";
+      ctx.fillRect(x - 10, y - 7, 17, 12);
+      ctx.fillStyle = "#312d2a";
+      ctx.fillRect(x - 8, y - 6, 6, 5);
+      ctx.fillRect(x + 1, y - 4, 4, 6);
+      ctx.fillRect(x - 5, y, 4, 4);
+      // 头部、双角与垂耳
+      ctx.fillStyle = "#453e38";
+      ctx.fillRect(x + 4, y - 10, 8, 9);
+      ctx.fillStyle = "#d7cbb4";
+      ctx.fillRect(x + 4, y - 12, 2, 2); ctx.fillRect(x + 10, y - 12, 2, 2);
+      ctx.fillStyle = "#312d2a";
+      ctx.fillRect(x + 2, y - 9, 2, 3);
+      // 粉嫩口鼻、鼻孔与眼睛
+      ctx.fillStyle = "#e6b0b6";
+      ctx.fillRect(x + 6, y - 4, 7, 4);
+      ctx.fillStyle = "#6c484d";
+      ctx.fillRect(x + 8, y - 3, 1, 2); ctx.fillRect(x + 11, y - 3, 1, 2);
+      ctx.fillStyle = "#161413";
+      ctx.fillRect(x + 6, y - 8, 1, 2); ctx.fillRect(x + 10, y - 8, 1, 2);
+      // 细尾巴
+      ctx.fillStyle = "#312d2a";
+      ctx.fillRect(x - 12, y - 5, 2, 6);
     },
 
     drawSpider(x, y, time) {
@@ -1118,6 +1159,51 @@
       ctx.fillRect(x + 5, y - 8, 1, 14);
       ctx.fillStyle = "#d9caa4";
       ctx.fillRect(x + 5, y - 1, 7, 1);
+    },
+
+    drawNailong(x, y, time) {
+      const ctx = this.ctx;
+      const bob = Math.round(Math.sin(time * 6) * 0.8);
+      // 粗壮奶黄色尾巴与橘色尾刺
+      ctx.fillStyle = "#f2c94c";
+      ctx.fillRect(x - 11, y + 1 + bob, 6, 5);
+      ctx.fillRect(x - 13, y - 1 + bob, 4, 4);
+      ctx.fillStyle = "#e87e24";
+      ctx.fillRect(x - 12, y - 3 + bob, 2, 2);
+      ctx.fillRect(x - 9, y - 1 + bob, 2, 2);
+      // 圆滚滚躯干、头冠与背刺
+      ctx.fillStyle = "#f2c94c";
+      ctx.fillRect(x - 7, y - 6 + bob, 14, 12);
+      ctx.fillRect(x - 6, y - 14 + bob, 12, 9);
+      ctx.fillStyle = "#ffdf6b";
+      ctx.fillRect(x - 4, y - 13 + bob, 8, 4);
+      ctx.fillStyle = "#e87e24";
+      ctx.fillRect(x - 7, y - 11 + bob, 2, 3);
+      ctx.fillRect(x - 8, y - 6 + bob, 2, 3);
+      // 米白色肚皮与横纹
+      ctx.fillStyle = "#fff5d1";
+      ctx.fillRect(x - 4, y - 4 + bob, 8, 8);
+      ctx.fillStyle = "#e5b842";
+      ctx.fillRect(x - 3, y - 1 + bob, 6, 1);
+      ctx.fillRect(x - 3, y + 2 + bob, 6, 1);
+      // 小圆手脚
+      ctx.fillStyle = "#e5b842";
+      ctx.fillRect(x - 9, y - 2 + bob, 3, 3);
+      ctx.fillRect(x + 6, y - 2 + bob, 3, 3);
+      ctx.fillRect(x - 5, y + 6 + bob, 4, 3);
+      ctx.fillRect(x + 1, y + 6 + bob, 4, 3);
+      // 豆豆大眼、红晕与微笑嘴
+      ctx.fillStyle = "#1f1812";
+      ctx.fillRect(x - 4, y - 11 + bob, 2, 2);
+      ctx.fillRect(x + 2, y - 11 + bob, 2, 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x - 4, y - 11 + bob, 1, 1);
+      ctx.fillRect(x + 2, y - 11 + bob, 1, 1);
+      ctx.fillStyle = "#f38b7c";
+      ctx.fillRect(x - 5, y - 8 + bob, 2, 1);
+      ctx.fillRect(x + 3, y - 8 + bob, 2, 1);
+      ctx.fillStyle = "#8f451d";
+      ctx.fillRect(x - 2, y - 7 + bob, 4, 1);
     },
 
     drawHDProjectiles(projectiles, camX, camY, lighting, outdoorSources, roomIndex, time) {

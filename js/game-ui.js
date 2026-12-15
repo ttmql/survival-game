@@ -582,8 +582,12 @@
       if (previousSatiety < this.player.maxSatiety && this.player.satiety >= this.player.maxSatiety) {
         this.satietyGraceRemaining = CONFIG.SATIETY_GRACE_HOURS;
       }
+      if (edible.healthRestore) {
+        this.player.health = Math.min(this.player.maxHealth, this.player.health + edible.healthRestore);
+      }
       let poisoned = false;
       let slowed = false;
+      let hallucinated = false;
 
       if (edible.poisonChance && Math.random() < edible.poisonChance) {
         if (edible.poisonDamage) {
@@ -594,6 +598,10 @@
           this.player.applySlow(edible.slowHours || 1, edible.slowFactor);
           slowed = true;
         }
+      }
+      if (edible.hallucinationHours) {
+        this.player.applyHallucination(edible.hallucinationHours);
+        hallucinated = true;
       }
 
       if (edible.manureDietHours) {
@@ -606,6 +614,13 @@
         this.showToast("食用" + item.name + "：生命 -" + edible.healthDamage);
       } else if (edible.kills) {
         this.showToast("真的可以吃吗…");
+      } else if (hallucinated) {
+        const parts = [];
+        if (edible.satiety) parts.push("饱食度 +" + edible.satiety);
+        if (edible.healthRestore) parts.push("生命 +" + edible.healthRestore);
+        this.showToast((parts.length ? parts.join("，") + " · " : "") + "幻觉：操作颠倒，持续" + edible.hallucinationHours + "小时");
+      } else if (edible.healthRestore) {
+        this.showToast((edible.satiety ? "饱食度 +" + edible.satiety + "，" : "") + "生命 +" + edible.healthRestore);
       } else {
         this.showToast("饱食度 +" + edible.satiety);
       }

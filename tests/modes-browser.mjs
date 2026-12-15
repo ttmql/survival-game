@@ -146,17 +146,39 @@ try{
  await evaluate('document.getElementById("seedInput").value="123456"');
  await click('#startGameBtn');
  await delay(200);
+ await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
  const hcStart = await evaluate(`(() => {
    const g = wildsGame;
+   const normalPrev = g.renderer.hardcore;
+   g.renderer.hardcore = false;
+   const normalAnimalColor = g.renderer.mobHealthBarColor({ monster: false });
+   const normalMonsterColor = g.renderer.mobHealthBarColor({ monster: true });
+   g.renderer.hardcore = normalPrev;
    return {
      mode: g.gameMode,
      weather: g.weatherAt(),
      dayText: document.getElementById("dayCount").textContent,
      toggleHidden: document.getElementById("switchGameMode").hidden,
      hasHardcoreBody: document.body.classList.contains("hardcore-mode"),
+     rendererHardcore: g.renderer.hardcore,
+     hcAnimalColor: g.renderer.mobHealthBarColor({ monster: false }),
+     hcMonsterColor: g.renderer.mobHealthBarColor({ monster: true }),
+     normalAnimalColor,
+     normalMonsterColor,
    };
  })()`);
- assert.deepEqual(hcStart, { mode: 'hardcore', weather: 'storm', dayText: '第 1 天 · 雷雨', toggleHidden: true, hasHardcoreBody: true });
+ assert.deepEqual(hcStart, {
+   mode: 'hardcore',
+   weather: 'storm',
+   dayText: '第 1 天 · 雷雨',
+   toggleHidden: true,
+   hasHardcoreBody: true,
+   rendererHardcore: true,
+   hcAnimalColor: '#c96b56',
+   hcMonsterColor: '#c96b56',
+   normalAnimalColor: '#8ac56d',
+   normalMonsterColor: '#c96b56',
+ });
 
  const hcCombat = await evaluate(`(() => {
    const g = wildsGame;
@@ -174,17 +196,79 @@ try{
    sheep.x = 12; sheep.y = 10; sheep.attackAt = 0;
    g.updateMobs(0.05, performance.now());
    g.updateAudio(performance.now());
-   const afterSheep = { health: g.player.health, sheepAggro: sheep.aggro, scene: g.audio.scene };
+   g.renderer.drawMobs([sheep], sheep.x - 100, sheep.y - 100, 0);
+   const sheepBarPixel = Array.from(g.renderer.ctx.getImageData(100, 83, 1, 1).data);
+   const afterSheep = { health: g.player.health, sheepAggro: sheep.aggro, scene: g.audio.scene, sheepBarPixel };
 
    const fish = g.spawnMob("small_fish", 3, 0);
    for (let i = 0; i < 60; i++) g.updateMobs(0.05, performance.now() + 2000 + i * 50);
    const afterFish = { fishAggro: fish.aggro, fishLanded: fish.beached, fishHealth: fish.health, fishMax: fish.maxHealth, playerHealth: g.player.health };
 
-   g.addPlacedObject(Wilds.ITEMS.respawn_stele, 0, 1, [{ tx: 0, ty: 1 }]);
-   g.activateRespawnStele(g.placedObjectAt(0, 1));
+   g.mobs = [];
+   g.combatMusicUntil = 0;
+   const farSheep = g.spawnMob("sheep", -20, 0);
+   const farZombie = g.spawnMob("zombie", -20, 1);
+   const farLucian = g.spawnMob("dark_lucian", -20, -1);
+   const tooFarSheep = g.spawnMob("sheep", -30, 0);
+   const approachBaseNow = performance.now() + 10000;
+   for (let i = 0; i < 10; i++) g.updateMobs(0.1, approachBaseNow + i * 100);
+   g.updateAudio(approachBaseNow + 1000);
+   const approachCheck = {
+     sheep: { approaching: farSheep.approachingPlayer, aggro: farSheep.aggro, movedCloser: farSheep.x > -390 },
+     zombie: { approaching: farZombie.approachingPlayer, aggro: farZombie.aggro, movedCloser: farZombie.x > -390 },
+     lucian: { approaching: farLucian.approachingPlayer, aggro: farLucian.aggro, movedCloser: farLucian.x > -390 },
+     tooFarApproaching: tooFarSheep.approachingPlayer,
+     combatMusicUntil: g.combatMusicUntil,
+     scene: g.audio.scene,
+   };
+
+   g.mobs = [];
+   g.clock.setTimeOfDay(22);
+   g.placedObjects.clear();
+   g.placedObjectTiles.clear();
+   g.hasLantern = () => false;
+   g.mobSpawnTimer = 0;
+   Wilds.Game.prototype.updateSpawner.call(g, 0.1);
+   const spawnTimerAfter = g.mobSpawnTimer;
+   for (let i = 0; i < 240; i++) {
+     g.mobSpawnTimer = 0;
+     Wilds.Game.prototype.updateSpawner.call(g, 0.1);
+   }
+   const densityCounts = {
+     animalTarget: g.animalTarget,
+     landAnimals: g.mobs.filter(m => !m.monster && !m.aquatic).length,
+     naturalMonsters: g.mobs.filter(m => m.monster && !m.fromCage).length,
+     smallFish: g.mobs.filter(m => m.type === "small_fish").length,
+     sharks: g.mobs.filter(m => m.type === "shark").length,
+     spawnTimerAfter,
+   };
+
+   const savedWorld = g.world;
+   g.world = { ...g.world, depth: 1, terrainAt: () => Wilds.TERRAIN.ROCK, waterDepthAt: () => 0, featureAt: () => Wilds.FEATURE.NONE };
+   g.player.world = g.world;
+   g.mobs = [];
+   for (let i = 0; i < 200; i++) {
+     g.mobSpawnTimer = 0;
+     Wilds.Game.prototype.updateSpawner.call(g, 0.1);
+   }
+   const caveSpawnCount = g.mobs.filter(m => m.monster && !m.fromCage).length;
+   for (const m of [...g.mobs]) g.beginMobDeath(m, "player");
+   const caveQuietAfterKills = g.world.quietUntil ?? null;
+   const caveKillsRecorded = g.world.kills ?? null;
+   g.mobs = [];
+   g.world.quietUntil = 99999;
+   for (let i = 0; i < 200; i++) {
+     g.mobSpawnTimer = 0;
+     Wilds.Game.prototype.updateSpawner.call(g, 0.1);
+   }
+   const caveRespawnCount = g.mobs.filter(m => m.monster && !m.fromCage).length;
+   g.world = savedWorld;
+   g.player.world = savedWorld;
+   g.mobs = [];
+
    g.player.health = 0;
    g.die();
-   const deathState = {
+   const noRespawnDeath = {
      isDead: g.isDead,
      respawnHidden: g.respawnButton.hidden,
      noRespawnHidden: g.deathNoRespawn.hidden,
@@ -192,32 +276,87 @@ try{
      noRespawnText: g.deathNoRespawn.textContent,
    };
 
-   const cave = Wilds.Caves.generate(7, 1, false, { hardcore: true });
-   const seen = new Set(["0,0"]), q = [[0, 0]];
-   let floor = 0, lava = 0;
-   for (const [x, y] of q) {
-     const t = cave.terrainAt(x, y);
-     if (t === Wilds.TERRAIN.BEDROCK) continue;
-     floor++;
-     if (t === Wilds.TERRAIN.LAVA) lava++;
-     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-       const k = (x + dx) + "," + (y + dy);
-       if (!seen.has(k)) { seen.add(k); q.push([x + dx, y + dy]); }
-     }
-   }
-   return { afterSheep, afterFish, deathState, caveRatio: lava / floor };
+   g.closeDeath();
+   g.player.health = 100;
+   g.addPlacedObject(Wilds.ITEMS.respawn_stele, 0, 1, [{ tx: 0, ty: 1 }]);
+   g.activateRespawnStele(g.placedObjectAt(0, 1));
+   g.player.health = 0;
+   g.die();
+   const withRespawnDeath = {
+     isDead: g.isDead,
+     respawnHidden: g.respawnButton.hidden,
+     noRespawnHidden: g.deathNoRespawn.hidden,
+     newGameHidden: g.deathNewGameBtn.hidden,
+   };
+   g.respawnPlayer();
+   const afterRespawn = {
+     isDead: g.isDead,
+     health: g.player.health,
+     mode: g.gameMode,
+   };
+
+   const caveLavaMatches = [1, 2, 3].every(depth => {
+     const normal = Wilds.Caves.generate(7, depth, false);
+     const withFlag = Wilds.Caves.generate(7, depth, false, { hardcore: true });
+     return normal.lava.size === withFlag.lava.size && (depth !== 1 || withFlag.lava.size === 0);
+   });
+   return {
+     afterSheep,
+     afterFish,
+     approachCheck,
+     densityCounts,
+     caveChecks: { caveSpawnCount, caveQuietAfterKills, caveKillsRecorded, caveRespawnCount, caveLavaMatches },
+     noRespawnDeath,
+     withRespawnDeath,
+     afterRespawn,
+   };
  })()`);
- assert.deepEqual(hcCombat.afterSheep, { health: 95, sheepAggro: true, scene: "combat" });
+ assert.deepEqual(hcCombat.afterSheep, { health: 95, sheepAggro: true, scene: "combat", sheepBarPixel: [201, 107, 86, 255] });
  assert.equal(hcCombat.afterFish.fishAggro, true);
  assert.equal(hcCombat.afterFish.fishLanded, true);
  assert.ok(hcCombat.afterFish.fishHealth < hcCombat.afterFish.fishMax);
  assert.ok(hcCombat.afterFish.playerHealth <= 90);
- assert.equal(hcCombat.deathState.isDead, true);
- assert.equal(hcCombat.deathState.respawnHidden, true);
- assert.equal(hcCombat.deathState.noRespawnHidden, false);
- assert.equal(hcCombat.deathState.newGameHidden, false);
- assert.ok(hcCombat.deathState.noRespawnText.includes("极限生存"));
- assert.ok(Math.abs(hcCombat.caveRatio - 0.7) <= 0.02, `caveRatio=${hcCombat.caveRatio}`);
+ assert.deepEqual(hcCombat.approachCheck, {
+   sheep: { approaching: true, aggro: false, movedCloser: true },
+   zombie: { approaching: true, aggro: false, movedCloser: true },
+   lucian: { approaching: true, aggro: false, movedCloser: true },
+   tooFarApproaching: false,
+   combatMusicUntil: 0,
+   scene: "day1",
+ });
+ assert.deepEqual(hcCombat.densityCounts, {
+   animalTarget: 5,
+   landAnimals: 20,
+   naturalMonsters: 12,
+   smallFish: 12,
+   sharks: 4,
+   spawnTimerAfter: 0.4,
+ });
+ assert.deepEqual(hcCombat.caveChecks, {
+   caveSpawnCount: 15,
+   caveQuietAfterKills: null,
+   caveKillsRecorded: null,
+   caveRespawnCount: 15,
+   caveLavaMatches: true,
+ });
+ assert.deepEqual(hcCombat.noRespawnDeath, {
+   isDead: true,
+   respawnHidden: true,
+   noRespawnHidden: false,
+   newGameHidden: false,
+   noRespawnText: "没有复活点 · 游戏结束",
+ });
+ assert.deepEqual(hcCombat.withRespawnDeath, {
+   isDead: true,
+   respawnHidden: false,
+   noRespawnHidden: true,
+   newGameHidden: true,
+ });
+ assert.deepEqual(hcCombat.afterRespawn, {
+   isDead: false,
+   health: 100,
+   mode: "hardcore",
+ });
 
  assert.deepEqual(errors,[]);console.log('Mode browser checks passed: start modes, hardcore rules, seed, catalogue/hotbar, flight, simulation, death recovery, exit cancellation and clean restart.');
 }finally{close();}

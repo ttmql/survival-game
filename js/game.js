@@ -84,11 +84,13 @@
     sheep: Object.freeze({ name: "羊", maxHealth: 80, speed: 22, monster: false, drops: [["wool", 1], ["raw_mutton", 1]] }),
     algorithm_chicken: Object.freeze({ name: "算法鸡", maxHealth: 50, speed: 30, monster: false, drops: [["algorithm_chicken_leg", 1]] }),
     pig: Object.freeze({ name: "猪", maxHealth: 100, speed: 22, monster: false, drops: [["raw_pork", 1]] }),
+    cow: Object.freeze({ name: "牛", maxHealth: 100, speed: 22, monster: false, drops: [["cow_leather", 1], ["raw_beef", 1]] }),
     spider: Object.freeze({ name: "蜘蛛", maxHealth: 100, speed: 28, monster: true, attack: "melee", damage: 15, drops: [["spider_leg", 1]] }),
     dark_lucian: Object.freeze({ name: "黑化卢锡安", maxHealth: 100, speed: 26, monster: true, attack: "culling", damage: 10, drops: [["lucian_holy_gun", 1]] }),
     enderman: Object.freeze({ name: "末影人", maxHealth: 90, speed: 30, monster: true, attack: "melee", damage: 30, drops: [["enderman_portal_fragment", 1]] }),
     zombie: Object.freeze({ name: "僵尸", maxHealth: 70, speed: 28, monster: true, attack: "melee", damage: 15, drops: [["zombie_elbow", 1]] }),
     savage_archer: Object.freeze({ name: "野人射手", maxHealth: 55, speed: 22, monster: true, attack: "ranged", damage: 25, drops: [["silk", 1]] }),
+    nailong: Object.freeze({ name: "奶龙", maxHealth: 70, speed: 26, monster: true, attack: "melee", damage: 20, drops: [["lollipop", 1]] }),
   });
 
   const MOVEMENT_CODES = new Set([
@@ -296,6 +298,7 @@
       this.satietyTrack = document.getElementById("satietyTrack");
       this.gameToast = document.getElementById("gameToast");
       this.foodRestriction = document.getElementById("foodRestriction");
+      this.hallucinationNotice = document.getElementById("hallucinationNotice");
       this.sleepOverlay = document.getElementById("sleepOverlay");
 
       this.hotbar = document.getElementById("hotbar");
@@ -412,7 +415,7 @@
       this.projectiles = [];
       this.giftEffects = [];
       this.mobSpawnTimer = 0;
-      this.animalTarget = 3;
+      this.animalTarget = 5;
       this.monsterTarget = 3;
       this.nextAttackAt = 0;
       this.sleeping = false;
@@ -555,16 +558,15 @@
       this.renderInventory();
       this.lastDeath = { tx, ty };
       this.caves?.recordDeath(this.lastDeath);
-      const hardcore = this.isHardcore();
-      this.respawn = hardcore ? null : (this.caves ? this.caves.respawn() : this.nearestRespawnStele(this.player.x, this.player.y));
-      const canRespawn = !hardcore && Boolean(this.respawn);
+      this.respawn = this.caves ? this.caves.respawn() : this.nearestRespawnStele(this.player.x, this.player.y);
+      const canRespawn = Boolean(this.respawn);
       this.deathHint.hidden = !canRespawn;
       const destination = this.respawn?.node;
       this.deathHint.textContent = destination
         ? "将在" + (destination.depth ? destination.depth + "级矿洞" : "地表") + "的复活点重新醒来。"
         : "将在最近的复活点重新醒来。";
       if (this.deathNoRespawn) {
-        this.deathNoRespawn.textContent = hardcore ? "极限生存 · 游戏结束" : "没有复活点 · 游戏结束";
+        this.deathNoRespawn.textContent = "没有复活点 · 游戏结束";
       }
       this.respawnButton.hidden = !canRespawn;
       this.deathNoRespawn.hidden = canRespawn;
@@ -641,7 +643,7 @@
     }
 
     respawnPlayer() {
-      if (!this.isDead || !this.respawn || this.isHardcore()) return;
+      if (!this.isDead || !this.respawn) return;
       const point = this.respawn;
       if (point.node) this.caves.activate(point.node);
       const spot = this.findRespawnPosition(point.tx, point.ty);
@@ -1280,10 +1282,13 @@
       const right = keys.has("KeyD") || keys.has("ArrowRight");
       const up = keys.has("KeyW") || keys.has("ArrowUp");
       const down = keys.has("KeyS") || keys.has("ArrowDown");
+      const invert = !this.isCreative?.() && (this.player?.hallucinationRemainingHours > 0) ? -1 : 1;
+      const moveX = (right ? 1 : 0) - (left ? 1 : 0);
+      const moveY = (down ? 1 : 0) - (up ? 1 : 0);
 
       return {
-        x: (right ? 1 : 0) - (left ? 1 : 0),
-        y: (down ? 1 : 0) - (up ? 1 : 0),
+        x: moveX ? moveX * invert : 0,
+        y: moveY ? moveY * invert : 0,
         sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
       };
     }
@@ -1378,6 +1383,7 @@
         weather: this.weatherAt(),
         waterJet: this.waterJet,
         lantern: this.hasLantern(),
+        hardcore: this.isHardcore(),
       });
       this.syncHud(false);
 
@@ -1780,6 +1786,7 @@
         this.advanceSleepingFarm(skippedHours);
         this.updateAccessories(skippedHours * CONFIG.REAL_SECONDS_PER_GAME_DAY / 24, true);
         this.player.manureDietHours = Math.max(0, (this.player.manureDietHours || 0) - skippedHours);
+        this.player.hallucinationRemainingHours = Math.max(0, (this.player.hallucinationRemainingHours || 0) - skippedHours);
         if (this.clock.hours >= 20) {
           this.clock.day += 1;
         }
@@ -2484,6 +2491,16 @@
         this.foodRestriction.hidden = this.isCreative() || !(player.manureDietHours > 0);
         this.foodRestriction.textContent = "异食：仅可食粪便（剩余" + Math.ceil(player.manureDietHours || 0) + "小时）";
       }
+
+      const hallucinating = !this.isCreative() && player.hallucinationRemainingHours > 0;
+      if (this.hallucinationNotice) {
+        this.hallucinationNotice.hidden = !hallucinating;
+        if (hallucinating) {
+          const minutes = Math.max(1, Math.ceil(player.hallucinationRemainingHours * 60));
+          this.hallucinationNotice.textContent = "幻觉：WS / AD 操作颠倒（剩余" + minutes + "分钟）";
+        }
+      }
+      this.viewport?.classList.toggle("is-hallucinating", hallucinating);
 
       const diving = Boolean(player.isDiving);
 

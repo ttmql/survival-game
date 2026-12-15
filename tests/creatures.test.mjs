@@ -204,4 +204,108 @@ test("hidden enderman silhouettes do not provoke and lethal melee names the kill
   g.player.health = 30; g.provokeEnderman(mob, 0);
   assert.equal(g.player.health, 0); assert.equal(g.deathReasonText(), "你被【末影人】击败了");
 });
+test("cow drops leather and non-toxic raw beef that smelts into cooked beef", () => {
+  const g = game();
+  const cow = g.spawnMob("cow", 3, 0);
+  assert.equal(cow.maxHealth, 100);
+  assert.equal(cow.health, 100);
+  assert.equal(cow.monster, false);
+  let animalSound = 0;
+  g.audio = { playAnimalHurt() { animalSound++; }, playCraftSuccess() {} };
+  g.damageMob(cow, 100);
+  assert.equal(animalSound, 1);
+  assert.equal(cow.dying, true);
+  g.finishMobDeath(cow);
+  assert.deepEqual(g.drops.map(d => [d[0], d[1]]), [["cow_leather", 1], ["raw_beef", 1]]);
+
+  const originalRandom = context.Math.random;
+  context.Math.random = () => 0;
+  try {
+    g.player.satiety = 40;
+    g.inventory.addItem("raw_beef", 1);
+    g.eatFood("equipment", 0);
+    assert.equal(g.player.satiety, 60);
+    assert.equal(g.player.poisonDamageRemaining, 0);
+    assert.equal(g.player.slowRemainingHours, 0);
+  } finally {
+    context.Math.random = originalRandom;
+  }
+
+  g.furnaceObject = { fuel: 1 };
+  g.furnaceFeedback = {};
+  g.renderFurnace = () => {};
+  g.inventory.setSlot("equipment", 0, { itemId: "raw_beef", count: 1 });
+  g.useFurnaceSlot("equipment", 0);
+  assert.equal(g.inventory.countItem("raw_beef"), 0);
+  assert.equal(g.inventory.countItem("cooked_beef"), 1);
+
+  g.player.satiety = 30;
+  g.eatFood("equipment", 0);
+  assert.equal(g.player.satiety, 80);
+
+  for (const id of ["cow_leather", "raw_beef", "cooked_beef", "lollipop"]) {
+    assert(typeof W.ITEMS[id].description === "string" && W.ITEMS[id].description.length > 0, id);
+  }
+});
+test("nailong deals 20 melee damage, drops lollipop, and lollipop heals with 1-hour inverted controls", () => {
+  const g = game();
+  g.keys = new Set();
+  const nailong = g.spawnMob("nailong", 3, 0);
+  assert.equal(nailong.maxHealth, 70);
+  assert.equal(nailong.health, 70);
+  assert.equal(nailong.monster, true);
+  let monsterSound = 0;
+  g.audio = { playMonsterHurt() { monsterSound++; }, playPlayerHurt() {} };
+  g.canMonsterAggro = () => true;
+  g.isMobInView = () => true;
+  g.closedRoomAtPosition = () => null;
+  nailong.x = g.player.x + 10; nailong.y = g.player.y; nailong.attackAt = 0;
+  g.updateMobs(0.05, 1000);
+  assert.equal(g.player.health, 80);
+
+  g.damageMob(nailong, 70);
+  assert.equal(monsterSound, 1);
+  assert.equal(nailong.dying, true);
+  g.finishMobDeath(nailong);
+  assert.deepEqual(g.drops.map(d => [d[0], d[1]]), [["lollipop", 1]]);
+
+  const sunNailong = g.spawnMob("nailong", 4, 0);
+  sunNailong.deathSource = "sun";
+  g.finishMobDeath(sunNailong);
+  assert.equal(g.drops.length, 1);
+
+  g.player.health = 70;
+  g.player.satiety = 50;
+  g.inventory.addItem("lollipop", 1);
+  g.eatFood("equipment", 0);
+  assert.equal(g.player.satiety, 70);
+  assert.equal(g.player.health, 90);
+  assert.equal(g.player.hallucinationRemainingHours, 1);
+
+  const readAxis = (codes) => {
+    g.keys = new Set(codes);
+    const input = g.readInput();
+    return [input.x, input.y, input.sprint];
+  };
+  assert.deepEqual(readAxis(["KeyW", "KeyA"]), [1, 1, false]);
+  assert.deepEqual(readAxis(["KeyS", "KeyD"]), [-1, -1, false]);
+  assert.deepEqual(readAxis(["KeyW"]), [0, 1, false]);
+  assert.deepEqual(readAxis(["KeyS"]), [0, -1, false]);
+  assert.deepEqual(readAxis(["KeyA"]), [1, 0, false]);
+  assert.deepEqual(readAxis(["KeyD"]), [-1, 0, false]);
+
+  g.player.updateEffects(0.5);
+  assert.equal(g.player.hallucinationRemainingHours, 0.5);
+  assert.deepEqual(readAxis(["KeyS", "KeyD"]), [-1, -1, false]);
+
+  g.player.updateEffects(0.5);
+  assert.equal(g.player.hallucinationRemainingHours, 0);
+  assert.deepEqual(readAxis(["KeyW", "KeyA"]), [-1, -1, false]);
+  assert.deepEqual(readAxis(["KeyS", "KeyD"]), [1, 1, false]);
+
+  g.player.health = 20;
+  g.damagePlayer(20, nailong);
+  assert.equal(g.player.health, 0);
+  assert.equal(g.deathReasonText(), "你被【奶龙】击败了");
+});
 console.log(`\n${passed} creature integration checks passed`);

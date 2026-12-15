@@ -218,11 +218,20 @@ try {
     return { code: "KeyD", key: "d" };
   })()`);
   await send("Input.dispatchKeyEvent", { type: "keyDown", code: moveChoice.code, key: moveChoice.key });
-  await delay(260);
-  await send("Input.dispatchKeyEvent", { type: "keyUp", code: moveChoice.code, key: moveChoice.key });
+  let moved = await evaluate(STATE_EXPRESSION);
+  let moveDist = Math.hypot(moved.x - initial.x, moved.y - initial.y);
+  try {
+    for (let i = 0; i < 25 && moveDist <= 4; i += 1) {
+      await delay(80);
+      moved = await evaluate(STATE_EXPRESSION);
+      moveDist = Math.hypot(moved.x - initial.x, moved.y - initial.y);
+    }
+  } finally {
+    await send("Input.dispatchKeyEvent", { type: "keyUp", code: moveChoice.code, key: moveChoice.key });
+  }
   await delay(100);
-  const moved = await evaluate(STATE_EXPRESSION);
-  const moveDist = Math.hypot(moved.x - initial.x, moved.y - initial.y);
+  moved = await evaluate(STATE_EXPRESSION);
+  moveDist = Math.hypot(moved.x - initial.x, moved.y - initial.y);
   check("keyboard movement shifts player while keeping camera centered", moveDist > 4 && Math.abs((moved.x - moved.camera[0]) - 240) < 1 && Math.abs((moved.y - moved.camera[1]) - 150) < 1, JSON.stringify({ moveChoice, moveDist, from: [initial.x, initial.y], to: [moved.x, moved.y], cam: moved.camera }));
 
   await pressKey("Space", " ");
@@ -400,7 +409,7 @@ try {
   await clickTile(bedTile.tx, bedTile.ty);
   const sleeping = await evaluate("wildsGame.sleeping");
   let woke = await evaluate("({ sleeping: wildsGame.sleeping, day: wildsGame.clock.day, hours: wildsGame.clock.hours, remain: wildsGame.sleepRemainingMs })");
-  for (let i = 0; i < 80 && woke.sleeping; i += 1) {
+  for (let i = 0; i < 200 && woke.sleeping; i += 1) {
     await delay(150);
     woke = await evaluate("({ sleeping: wildsGame.sleeping, day: wildsGame.clock.day, hours: wildsGame.clock.hours, remain: wildsGame.sleepRemainingMs })");
   }

@@ -30,10 +30,11 @@ test('creative damage, drowning, starvation and toxic effects cannot hurt or kil
 });
 test('creative cannot provoke any monster or shark, including attacks and enderman hover',()=>{
   const g=game();g.setGameMode('creative');
-  for(const type of ['zombie','savage_archer','spider','enderman','dark_lucian','shark','pig']){
+  for(const type of ['zombie','savage_archer','spider','enderman','dark_lucian','shark','pig','cow','nailong']){
     const m=g.spawnMob(type,2,0);g.damageMob(m,1);assert(!m.aggro);assert(!m.provoked);assert.equal(m.fleeUntil,0);assert(!g.canMonsterAggro(m));
     g.provokeEnderman(m);assert(!m.provoked);
   }
+  g.player.applyHallucination(1);assert.equal(g.player.hallucinationRemainingHours,0);
   assert(!g.endermanHovered(g.mobs[3],{x:50,y:10}));assert(!g.spawnFirstNightLucian(true));
   assert.equal(g.findMobAtPointer(50,-16),g.mobs[3]);
   g.updateMobs(.1,performance.now());assert(g.mobs.every(m=>!m.aggro));assert.equal(g.player.health,100);
@@ -110,7 +111,7 @@ test('hardcore mode makes land animals hostile with damage 5 and triggers combat
   g.creaturePathClear=()=>true;
   g.audio={field:{update(){}},playAnimalHurt(){},playMonsterHurt(){},playPlayerHurt(){},cue(){},update(s){this.lastScene=s;}};
   const now=10000;
-  for(const type of ['sheep','pig','algorithm_chicken']){
+  for(const type of ['sheep','pig','cow','algorithm_chicken']){
     g.mobs=[];
     g.player.health=100;
     g.combatMusicUntil=0;
@@ -163,13 +164,13 @@ test('hardcore aquatic animals chase onto land, deal damage, and still suffer st
   g.updateMobs(0.1,6000);
   assert.equal(g.player.health,75);
 });
-test('hardcore ends the game on first death without checking respawn steles',()=>{
+test('hardcore revives at an active respawn stele and only ends when none is active',()=>{
   const g=game();
   g.setGameMode('hardcore');
   const stele={tx:2,ty:0,active:true};
-  g.activeRespawnSteles=new Set([stele]);
-  g.caves={recordDeath(){},respawn:()=>stele,activate(){}};
-  let respawnHidden=false, noRespawnHidden=true, newGameHidden=true, hintHidden=false, noRespawnText='';
+  let nextRespawn=null;
+  g.caves={recordDeath(){},respawn:()=>nextRespawn,activate(){}};
+  let respawnHidden=false, noRespawnHidden=true, newGameHidden=true, noRespawnText='';
   g.deathTitle={textContent:''};
   g.deathHint={hidden:false,textContent:''};
   g.respawnButton={set hidden(v){respawnHidden=v;},get hidden(){return respawnHidden;}};
@@ -186,52 +187,210 @@ test('hardcore ends the game on first death without checking respawn steles',()=
   g.closeGamePanels=()=>{};
   g.releaseMiningPointer=()=>{};
   g.spawnDrop=()=>{};
+  g.revealExplored=()=>{};
+  g.updateExplored=()=>{};
+
   g.die();
   assert.equal(g.isDead,true);
   assert.equal(g.respawn,null);
   assert.equal(respawnHidden,true);
   assert.equal(noRespawnHidden,false);
   assert.equal(newGameHidden,false);
-  assert(noRespawnText.includes('极限生存'));
+  assert.equal(noRespawnText,'没有复活点 · 游戏结束');
   g.respawnPlayer();
   assert.equal(g.isDead,true);
+
+  g.closeDeath();
+  g.player.health=100;
+  g.activeRespawnSteles=new Set([stele]);
+  nextRespawn=stele;
+  g.die();
+  assert.equal(g.isDead,true);
+  assert.equal(g.respawn,stele);
+  assert.equal(respawnHidden,false);
+  assert.equal(noRespawnHidden,true);
+  assert.equal(newGameHidden,true);
+  g.respawnPlayer();
+  assert.equal(g.isDead,false);
+  assert.equal(g.player.health,100);
+  assert.equal(g.isHardcore(),true);
 });
-test('hardcore caves fill ~70% floor with lava without reducing ore count across all depths',()=>{
+test('hardcore caves match normal cave lava density and terrain across all depths',()=>{
   for(const depth of [1,2,3]){
     for(const seed of [1,7,19,42,88]){
-      const normal=W.Caves.generate(seed,depth,false,{hardcore:false});
-      const hardcore=W.Caves.generate(seed,depth,false,{hardcore:true});
-      const stats=(cave)=>{
-        const seen=new Set(['0,0']),queue=[[0,0]];
-        let floor=0,lava=0,ores=0;
-        for(const [x,y] of queue){
-          const t=cave.terrainAt(x,y);
-          if(t===W.TERRAIN.BEDROCK)continue;
-          floor++;
-          if(t===W.TERRAIN.LAVA)lava++;
-          const f=cave.featureAt(x,y);
-          if(f!==W.FEATURE.NONE)ores++;
-          for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-            const k=(x+dx)+','+(y+dy);
-            if(!seen.has(k)){seen.add(k);queue.push([x+dx,y+dy]);}
-          }
-        }
-        return {floor,lava,ores};
-      };
-      const n=stats(normal),h=stats(hardcore);
-      const ratio=h.lava/h.floor;
-      assert(Math.abs(ratio-0.7)<=0.02,`depth=${depth} seed=${seed} ratio=${ratio.toFixed(3)}`);
-      assert(h.ores>=n.ores-1,`depth=${depth} seed=${seed} hardcore ores=${h.ores} < normal=${n.ores}`);
-      for(const l of hardcore.lava.values()){
-        const tx=Math.floor(l.x/20),ty=Math.floor(l.y/20);
-        for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
-          assert.notEqual(hardcore.terrainAt(tx+dx,ty+dy),W.TERRAIN.OCEAN);
-        }
-      }
-      for(const d of hardcore.doors.values()){
-        assert.equal(hardcore.terrainAt(d.tx,d.ty),W.TERRAIN.ROCK);
+      const normal=W.Caves.generate(seed,depth,false);
+      const withFlag=W.Caves.generate(seed,depth,false,{hardcore:true});
+      assert.equal(withFlag.lava.size,normal.lava.size,`depth=${depth} seed=${seed} lava count must match`);
+      if(depth===1)assert.equal(withFlag.lava.size,0);
+      for(let x=-5;x<120;x++)for(let y=-60;y<=60;y++){
+        assert.equal(withFlag.terrainAt(x,y),normal.terrainAt(x,y));
       }
     }
+  }
+  const makeCaveTreeGame=(mode)=>{
+    const g=game();
+    g.setGameMode(mode);
+    g.world={seed:42,findSpawn:()=>({tx:0,ty:0}),terrainAt:()=>W.TERRAIN.GRASS,featureAt:()=>W.FEATURE.NONE};
+    g.player=new W.Player(g.world);
+    g.placedObjectSequence=0;
+    g.farm=new Map();g.explored=new Set();g.drops=[];g.activeRespawnSteles=new Set();
+    g.portalEffects=[];
+    g.summoner={time:0,finishTeleport(){},bursts:[]};
+    g.renderer={setWorld(){}};
+    g.releaseMiningPointer=()=>{};
+    g.clearPortalEffects=()=>{};
+    g.caves=new W.Caves.CaveTree(g);
+    return g;
+  };
+  const sg=makeCaveTreeGame('survival'),hg=makeCaveTreeGame('hardcore');
+  for(const depth of [1,2,3]){
+    sg.caves.activate({seed:100+depth,depth,debug:false,children:new Map()});
+    hg.caves.activate({seed:100+depth,depth,debug:false,children:new Map()});
+    assert.equal(hg.world.lava.size,sg.world.lava.size,`CaveTree depth=${depth} hardcore lava matches survival`);
+  }
+});
+test('survival caps animals at 10 while hardcore doubles surface caps, sets cave monster cap to 15 without quiet cooldown',()=>{
+  const realGame=(mode,{terrain=W.TERRAIN.GRASS,waterDepth=0,depth=0}={})=>{
+    const g=game();
+    delete g.updateSpawner;
+    delete g.wanderMob;
+    g.animalTarget=5;g.monsterTarget=3;g.mobSpawnTimer=0;
+    g.weatherSeed=123;
+    g.clock={hours:22,day:1,lighting:{darkness:0.9}};
+    g.world={depth,findSpawn:()=>({tx:0,ty:0}),terrainAt:()=>terrain,waterDepthAt:()=>waterDepth,featureAt:()=>W.FEATURE.NONE};
+    g.player=new W.Player(g.world);
+    g.setGameMode(mode);
+    return g;
+  };
+  for(const [mode,expected] of [['survival',{timer:0.8,land:10,monsters:6,fish:6,sharks:2,cave:2,cage:10}],['hardcore',{timer:0.4,land:20,monsters:12,fish:12,sharks:4,cave:15,cage:20}]]){
+    const surface=realGame(mode);
+    surface.mobSpawnTimer=0;
+    surface.updateSpawner(0.1);
+    assert.equal(surface.mobSpawnTimer,expected.timer);
+    for(let i=0;i<240;i++){surface.mobSpawnTimer=0;surface.updateSpawner(0.1);}
+    assert.equal(surface.mobs.filter(m=>!m.monster&&!m.aquatic).length,expected.land,`${mode} land cap`);
+    assert.equal(surface.mobs.filter(m=>m.monster&&!m.fromCage).length,expected.monsters,`${mode} monster cap`);
+
+    const ocean=realGame(mode,{terrain:W.TERRAIN.OCEAN,waterDepth:2});
+    for(let i=0;i<240;i++){ocean.mobSpawnTimer=0;ocean.updateSpawner(0.1);}
+    assert.equal(ocean.mobs.filter(m=>m.type==='small_fish').length,expected.fish,`${mode} small_fish cap`);
+    assert.equal(ocean.mobs.filter(m=>m.type==='shark').length,expected.sharks,`${mode} shark cap`);
+
+    const cave=realGame(mode,{terrain:W.TERRAIN.ROCK,depth:1});
+    for(let i=0;i<200;i++){cave.mobSpawnTimer=0;cave.updateSpawner(0.1);}
+    const caveMonsters=cave.mobs.filter(m=>m.monster&&!m.fromCage);
+    assert.equal(caveMonsters.length,expected.cave,`${mode} cave cap`);
+    if(mode==='survival'){
+      for(let k=0;k<2;k++)cave.beginMobDeath(caveMonsters[k],'player');
+      assert.ok(cave.world.quietUntil>24+22,'survival sets quietUntil after 2 cave kills');
+    }else{
+      for(let k=0;k<15;k++)cave.beginMobDeath(caveMonsters[k],'player');
+      assert.equal(cave.world.quietUntil,undefined,'hardcore never sets quietUntil');
+      assert.equal(cave.world.kills,undefined,'hardcore does not track cave kill suppression');
+      cave.mobs=[];
+      cave.world.quietUntil=99999;
+      for(let v=0;v<6;v++)cave.spawnMob('zombie',0,0);
+      for(let i=0;i<200;i++){cave.mobSpawnTimer=0;cave.updateSpawner(0.1);}
+      assert.equal(cave.mobs.filter(m=>m.monster&&!m.fromCage).length,15,'hardcore cave keeps respawning past 6 visible mobs up to 15 regardless of quietUntil');
+    }
+
+    const cageGame=realGame(mode,{terrain:W.TERRAIN.ROCK,depth:1});
+    const cage={id:1,storageKey:'cage:0,0'};
+    cageGame.placedObjects.set(cage.storageKey,cage);
+    cageGame.world.dungeon={
+      inside:new Set([cageGame.tileKey(cageGame.player.tileX,cageGame.player.tileY)]),
+      cage,
+      timer:0,
+      tile:(i,j)=>[cageGame.player.tileX+i,cageGame.player.tileY+j],
+    };
+    for(let i=0;i<80;i++){cageGame.world.dungeon.timer=0;cageGame.updateCage(0.1);}
+    assert.equal(cageGame.mobs.filter(m=>m.fromCage===cage.id).length,expected.cage,`${mode} cage cap`);
+  }
+});
+test('hardcore makes land animals, aquatic animals and monsters within 25 tiles approach player without premature aggro',()=>{
+  const setup=(mode,{terrain=(tx)=>W.TERRAIN.GRASS,waterDepth=()=>0,depth=0,feature=()=>W.FEATURE.NONE}={})=>{
+    const g=game();
+    delete g.wanderMob;
+    g.setGameMode(mode);
+    Object.defineProperty(g,'started',{value:true,configurable:true});
+    g.clock=new W.GameClock();
+    g.clock.setTimeOfDay(22);
+    g.canUseWorldInput=()=>false;
+    g.weatherSeed=123;
+    g.world={depth,findSpawn:()=>({tx:0,ty:0}),terrainAt:terrain,waterDepthAt:waterDepth,featureAt:feature};
+    g.player=new W.Player(g.world);
+    g.lastPlayerSafe={x:g.player.x,y:g.player.y};
+    g.audio={field:{update(){}},playAnimalHurt(){},playMonsterHurt(){},playPlayerHurt(){},cue(){},update(s){this.lastScene=s;}};
+    return g;
+  };
+
+  for(const type of ['sheep','pig','cow','algorithm_chicken','zombie','savage_archer','spider','nailong','dark_lucian']){
+    const g=setup('hardcore');
+    const mob=g.spawnMob(type,20,0);
+    const startDist=Math.hypot(mob.x-g.player.x,mob.y-g.player.y);
+    for(let i=0;i<10;i++)g.updateMobs(0.1,1000+i*100);
+    assert.equal(mob.aggro,false,`${type} outside view must not aggro yet`);
+    assert.equal(mob.approachingPlayer,true,`${type} within 25 tiles must approach`);
+    assert.ok(Math.hypot(mob.x-g.player.x,mob.y-g.player.y)<startDist,`${type} must move closer`);
+  }
+
+  const endermanGame=setup('hardcore',{terrain:()=>W.TERRAIN.ROCK,depth:1});
+  const enderman=endermanGame.spawnMob('enderman',20,0);
+  const endermanStart=Math.hypot(enderman.x-endermanGame.player.x,enderman.y-endermanGame.player.y);
+  for(let i=0;i<10;i++)endermanGame.updateMobs(0.1,1000+i*100);
+  assert.equal(enderman.aggro,false);
+  assert.equal(enderman.provoked,false);
+  assert.equal(enderman.approachingPlayer,true);
+  assert.ok(Math.hypot(enderman.x-endermanGame.player.x,enderman.y-endermanGame.player.y)<endermanStart);
+
+  for(const aquaticType of ['small_fish','shark']){
+    const g=setup('hardcore',{terrain:(tx)=>tx<=1?W.TERRAIN.GRASS:W.TERRAIN.OCEAN,waterDepth:(tx)=>tx<=1?0:tx===2?1:2});
+    const mob=g.spawnMob(aquaticType,20,0);
+    const startX=mob.x;
+    for(let i=0;i<10;i++)g.updateMobs(0.1,1000+i*100);
+    assert.equal(mob.aggro,false,`${aquaticType} outside view stays unaggroed`);
+    assert.equal(mob.beached,false,`${aquaticType} approaches through ocean before landing`);
+    assert.equal(mob.approachingPlayer,true,`${aquaticType} within 25 tiles approaches`);
+    assert.ok(mob.x<startX,`${aquaticType} swims toward player`);
+  }
+
+  const boundaryGame=setup('hardcore');
+  const at25=boundaryGame.spawnMob('sheep',25,0);
+  boundaryGame.updateMobs(0.1,1000);
+  assert.equal(at25.approachingPlayer,true,'at exact 25 tiles enters approach mode');
+
+  for(const outsideTiles of [26,30]){
+    const farGame=setup('hardcore');
+    const farMob=farGame.spawnMob('sheep',outsideTiles,0);
+    farGame.updateMobs(0.1,1000);
+    assert.equal(farMob.approachingPlayer,false,`${outsideTiles} tiles (> 25) does not enter approach mode`);
+  }
+
+  const normalGame=setup('survival');
+  for(const type of ['sheep','zombie']){
+    normalGame.mobs=[];
+    const mob=normalGame.spawnMob(type,20,0);
+    normalGame.updateMobs(0.1,1000);
+    assert.equal(mob.approachingPlayer,false,`survival ${type} does not enter approach mode`);
+  }
+
+  const detourGame=setup('hardcore',{feature:(tx,ty)=>(tx===19&&Math.abs(ty)<=1)?W.FEATURE.TREE:W.FEATURE.NONE});
+  const blockedZombie=detourGame.spawnMob('zombie',20,0);
+  blockedZombie.x=20.3*W.CONFIG.TILE_SIZE;
+  blockedZombie.lastSafeX=blockedZombie.x;
+  const realRandom=Math.random;
+  Math.random=()=>0.5;
+  try{
+    detourGame.updateMobs(0.2,1000);
+    assert.equal(blockedZombie.approachingPlayer,true);
+    assert.ok(blockedZombie.approachDetourUntil>1000,'head-on obstacle triggers sideways detour');
+    for(let i=1;i<=45;i++){
+      detourGame.updateMobs(0.2,1000+i*200);
+      assert.equal(detourGame.mobCanOccupy(blockedZombie.x,blockedZombie.y,blockedZombie),true);
+    }
+    assert.ok(blockedZombie.x<19*W.CONFIG.TILE_SIZE,'detour navigates around the 3-tile tree wall');
+  }finally{
+    Math.random=realRandom;
   }
 });
 console.log(`${passed} creative/survival/hardcore mode checks passed`);

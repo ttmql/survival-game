@@ -176,6 +176,7 @@
       const weather = frame.weather ?? this.weather;
       const waterJet = frame.waterJet ?? this.waterJet;
       const lantern = frame.lantern ?? this.lantern;
+      this.hardcore = Boolean(frame.hardcore);
 
       const ctx = this.ctx;
       const world = this.world;

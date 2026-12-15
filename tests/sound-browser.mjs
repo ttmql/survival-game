@@ -51,7 +51,7 @@ try {
   assert.deepEqual(await evaluate("Object.values(field.bus).map(g=>Math.round(g.gain.value*100))"),[0,25,50,75]);
   const hurt=await evaluate(`(async()=>{
     const result=[];
-    for(const type of ["sheep","pig","algorithm_chicken","small_fish","shark"]) {
+    for(const type of ["sheep","pig","cow","algorithm_chicken","small_fish","shark"]) {
       const clip=field.animalVoices[0].clip;
       field.next.delete("animalHurt");
       const playing=new Promise((resolve,reject)=>{
@@ -60,14 +60,15 @@ try {
       });
       a.playAnimalHurt({type,x:g.player.x,y:g.player.y});
       await playing;
-      result.push(clip.currentSrc.endsWith("/Music/chicken.wav") && clip.volume>0 && clip.playbackRate===1);
+      result.push(clip.currentSrc.endsWith("/Music/chicken.wav") && clip.volume>0.08 && clip.playbackRate===1);
       field.stopAnimalHurt();
     }
     a.playMonsterHurt({type:"zombie",x:g.player.x,y:g.player.y});
-    result.push(sounds.includes("hurt_zombie") && field.animalVoices.every(v=>v.clip.paused));
+    a.playMonsterHurt({type:"nailong",x:g.player.x,y:g.player.y});
+    result.push(sounds.includes("hurt_zombie") && sounds.includes("hurt_nailong") && field.animalVoices.every(v=>v.clip.paused));
     return result;
   })()`);
-  assert.deepEqual(hurt,[true,true,true,true,true,true]);
+  assert.deepEqual(hurt,[true,true,true,true,true,true,true]);
   await delay(450);
   // Compare at the same listener position and full sliders, before music and master gain.
   const mix=await evaluate(`(async()=>{

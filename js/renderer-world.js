@@ -760,6 +760,20 @@
         ctx.fillRect(x - 4, y - 3, 9, 7);
         ctx.fillStyle = itemId === "raw_pork" ? "#f4c4b9" : "#d69b60";
         ctx.fillRect(x - 3, y - 2, 6, 2); ctx.fillRect(x - 3, y, 2, 3);
+      } else if (itemId === "cow_leather") {
+        ctx.fillStyle = "#6e4226"; ctx.fillRect(x - 5, y - 4, 10, 8);
+        ctx.fillStyle = "#9d623b"; ctx.fillRect(x - 4, y - 3, 8, 6);
+        ctx.fillStyle = "#c08355"; ctx.fillRect(x - 2, y - 2, 4, 3);
+      } else if (itemId === "raw_beef" || itemId === "cooked_beef") {
+        ctx.fillStyle = itemId === "raw_beef" ? "#a33339" : "#6d3a24";
+        ctx.fillRect(x - 5, y - 3, 10, 6);
+        ctx.fillStyle = itemId === "raw_beef" ? "#f7e6de" : "#381d13";
+        ctx.fillRect(x - 3, y - 1, 3, 1); ctx.fillRect(x + 1, y + 1, 2, 1);
+      } else if (itemId === "lollipop") {
+        ctx.fillStyle = "#e0e5e4"; ctx.fillRect(x, y + 1, 1, 5);
+        ctx.fillStyle = "#ff6aa8"; ctx.fillRect(x - 3, y - 5, 7, 6);
+        ctx.fillStyle = "#ffdf65"; ctx.fillRect(x - 2, y - 4, 4, 4);
+        ctx.fillStyle = "#62d9ff"; ctx.fillRect(x - 1, y - 3, 2, 2);
       } else if (itemId === "animal_manure") {
         ctx.fillStyle = "#725039";
         ctx.fillRect(x - 5, y + 1, 10, 3); ctx.fillRect(x - 3, y - 2, 6, 3); ctx.fillRect(x - 1, y - 4, 3, 2);

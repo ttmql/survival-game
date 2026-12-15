@@ -525,6 +525,29 @@
       edible: Object.freeze({ satiety: 60, poisonChance: 0 }),
       icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#a65e38" d="M3 4h9v2h2v6H3z"/><path fill="#d69b60" d="M4 5h7v2H6v4H4z"/><path fill="#603622" d="M8 7h1v4H8zm3 0h1v4h-1z"/></svg>',
     }),
+    cow_leather: Object.freeze({
+      id: "cow_leather", name: "牛皮革", kind: "material", maxStack: MATERIAL_MAX_STACK,
+      description: "从牛身上顺下来的高档真皮，摸起来很贵，暂时还做不了奢侈品包包",
+      icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#382213" d="M2 3h4l1 1h2l1-1h4v3l-1 1v4l1 2H9l-1-1H6l-1 1H2l1-2V6z"/><path fill="#875431" d="M3 4h3l1 1h2l1-1h3v2l-1 1v4l1 1H9l-1-1H6l-1 1H3l1-1V6z"/><path fill="#b7794a" d="M4 5h2v1h4V5h2v2h-1v3H5V7H4z"/></svg>',
+    }),
+    raw_beef: Object.freeze({
+      id: "raw_beef", smeltsTo: "cooked_beef", name: "生牛排", kind: "material", maxStack: MATERIAL_MAX_STACK,
+      description: "零分熟雪花牛排，咬起来居然不会拉肚子，但丢熔炉里烤一烤才对得起这头牛",
+      edible: Object.freeze({ satiety: 20, poisonChance: 0 }),
+      icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#45191c" d="M2 5h10v2h2v5H3v-2H2z"/><path fill="#a33339" d="M3 6h9v2h1v3H4V9H3z"/><path fill="#d24c4f" d="M4 7h6v1H8v2H5V9H4z"/><path fill="#f7e6de" d="M6 7h2v1H6zm4 2h2v1h-2zm-5 1h1v1H5z"/></svg>',
+    }),
+    cooked_beef: Object.freeze({
+      id: "cooked_beef", name: "熟牛排", kind: "material", maxStack: MATERIAL_MAX_STACK,
+      description: "滋滋冒油的七分熟大牛排，米其林三星看了都得连夜来你家蹭饭",
+      edible: Object.freeze({ satiety: 50, poisonChance: 0 }),
+      icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#2d1911" d="M2 5h10v2h2v5H3v-2H2z"/><path fill="#6d3a24" d="M3 6h9v2h1v3H4V9H3z"/><path fill="#9c5a35" d="M4 7h7v1H8v2H5V9H4z"/><path fill="#381d13" d="M5 7h1v3H5zm3 0h1v4H8zm3 1h1v2h-1z"/><rect x="6" y="7" width="1" height="1" fill="#f3c57c"/></svg>',
+    }),
+    lollipop: Object.freeze({
+      id: "lollipop", name: "棒棒糖", kind: "material", maxStack: MATERIAL_MAX_STACK,
+      description: "从奶龙嘴里抢来的彩虹棒棒糖，又甜又回血，就是吃完容易产生幻觉连东南西北都分不清——我才是奶龙！",
+      edible: Object.freeze({ satiety: 20, healthRestore: 20, hallucinationHours: 1, poisonChance: 0 }),
+      icon: '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="7" y="9" width="2" height="6" fill="#d9dedd"/><path fill="#4a1d39" d="M4 2h8v2h1v5h-1v1H4V9H3V4h1z"/><path fill="#ff6aa8" d="M5 3h6v1h1v4h-1v1H5V8H4V4h1z"/><path fill="#ffdf65" d="M5 4h5v3H6V6h3V5H5z"/><path fill="#62d9ff" d="M6 5h2v2H6z"/><rect x="5" y="4" width="1" height="1" fill="#fff7fb"/></svg>',
+    }),
     animal_manure: Object.freeze({
       id: "animal_manure", worldUse: "fertilize", name: "动物粪便", kind: "material", maxStack: MATERIAL_MAX_STACK,
       description: "可以加速作物生长",

@@ -59,6 +59,7 @@
     CACHE_LIMIT: 192,
     // Natural population searches and distant-entity cleanup share this radius.
     MOB_ACTIVE_RADIUS: 50,
+    HARDCORE_APPROACH_RADIUS: 25,
     MAP_PORTAL_RANGE: 60,
     // Per-seed calibration: sample this many points to pin the ocean/rock
     // cut-offs so the target terrain ratios hold regardless of the seed.

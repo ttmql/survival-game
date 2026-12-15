@@ -140,13 +140,13 @@ test("projectiles retain hit order and the surviving draw order when several exp
   assert.equal(closer.health, 100);
   assert.deepEqual(Array.from(g.projectiles), [first, middle]);
 });
-test('monster selection uses zombie:archer:spider:enderman:Lucian weights 10:8:5:4:1',()=>{
+test('monster selection uses zombie:archer:spider:nailong:enderman:Lucian weights 10:8:5:4:4:1',()=>{
  const g=game(),counts={};const original=context.Math.random;
- for(let n=0;n<28;n++){context.Math.random=()=> (n+.5)/28;const type=g.rollMonsterType();counts[type]=(counts[type]||0)+1;}
- assert.deepEqual(counts,{zombie:10,savage_archer:8,spider:5,enderman:4,dark_lucian:1});
+ for(let n=0;n<32;n++){context.Math.random=()=> (n+.5)/32;const type=g.rollMonsterType();counts[type]=(counts[type]||0)+1;}
+ assert.deepEqual(counts,{zombie:10,savage_archer:8,spider:5,nailong:4,enderman:4,dark_lucian:1});
  g.lucianSpawnNights=new Set([g.lucianNightKey()]);const capped={};
- for(let n=0;n<27;n++){context.Math.random=()=> (n+.5)/27;const type=g.rollMonsterType();capped[type]=(capped[type]||0)+1;}
- context.Math.random=original;assert.deepEqual(capped,{zombie:10,savage_archer:8,spider:5,enderman:4});
+ for(let n=0;n<31;n++){context.Math.random=()=> (n+.5)/31;const type=g.rollMonsterType();capped[type]=(capped[type]||0)+1;}
+ context.Math.random=original;assert.deepEqual(capped,{zombie:10,savage_archer:8,spider:5,nailong:4,enderman:4});
 });
 test('holy gun drops with five uses and fires toward the mouse with its own cooldown',()=>{
  const g=game();g.projectiles=[];g.pointerInside=true;
@@ -386,10 +386,12 @@ test("Heal, Barrier, Ghost and Cleanse apply timed player effects", () => {
   const cleansed = braceletGame("cleanse");
   cleansed.player.applyPoison(30, 3);
   cleansed.player.applySlow(2, 0.5);
+  cleansed.player.applyHallucination(1);
   cleansed.player.manureDietHours = 8;
   assert(cleansed.summoner.start(cleansed.summoner.equipped()));
   assert.equal(cleansed.player.poisonDamageRemaining, 0);
   assert.equal(cleansed.player.slowRemainingHours, 0);
+  assert.equal(cleansed.player.hallucinationRemainingHours, 0);
   assert.equal(cleansed.player.manureDietHours, 0);
   assert.equal(cleansed.player.speedFactor, 1);
 });
@@ -410,7 +412,7 @@ test('natural Lucian spawning is capped per night, including midnight and the fi
  assert.equal(g.spawnNaturalMonster('dark_lucian',5,0),null);assert.notEqual(g.rollMonsterType(),'dark_lucian');
  g.mobs=[];g.clock.day=2;g.clock.time=1*3600;
  assert.equal(g.spawnNaturalMonster('dark_lucian',5,0),null);
- g.clock.time=21*3600;context.Math.random=()=>27.5/28;assert.equal(g.rollMonsterType(),'dark_lucian');
+ g.clock.time=21*3600;context.Math.random=()=>31.5/32;assert.equal(g.rollMonsterType(),'dark_lucian');
  assert(g.spawnNaturalMonster('dark_lucian',5,0));assert.equal(g.spawnNaturalMonster('dark_lucian',6,0),null);
  context.Math.random=original;
 });

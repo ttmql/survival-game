@@ -21,7 +21,6 @@
   const DUNGEON_CHANCE_BY_DEPTH = Object.freeze([0, 0, 0.1, 0.45]);
   const ORE_BASE_DENSITY = 0.028;
   const ORE_DENSITY_SCALE_BY_DEPTH = Object.freeze([0, 1, 1.5, 1.5 * 1.2]);
-  const HARDCORE_LAVA_RATIO = 0.7;
   const COAL_VEIN_WEIGHTS = Object.freeze([5, 3, 2]);
   const CAVE_DOOR_ENTRY_SALT = 0x57f184ad;
   const DUNGEON_ROLL_SALT = 0x73ac190d;
@@ -55,8 +54,7 @@
     };
   }
 
-  function generate(seed, depth, debug = false, options = {}) {
-    const hardcore = Boolean(options?.hardcore);
+  function generate(seed, depth, debug = false) {
     let seq = 0;
     const rand = () => hash2(++seq, depth, seed);
     const int = n => Math.floor(rand() * n);
@@ -278,99 +276,6 @@
         }
       }
     }
-    if (hardcore) {
-      const targetLava = Math.round(floor.size * HARDCORE_LAVA_RATIO);
-      const protectedTiles = new Set([...workDoors.keys(), ...dryAccess]);
-      if (dungeon) {
-        for (let a = dungeon.x - 5; a <= dungeon.x + 5; a++) {
-          for (let b = spine[dungeon.x] - 1; b <= dungeon.y + 8; b++) {
-            protectedTiles.add(packTile(a, b));
-          }
-        }
-      }
-      const keepWaterTiles = new Set();
-      for (const [k, t] of floor) {
-        if (t === T.OCEAN && !protectedTiles.has(k)) {
-          keepWaterTiles.add(k);
-          if (keepWaterTiles.size >= 4) break;
-        }
-      }
-      const touchesKeptWater = (tx, ty) => {
-        for (let a = tx - 1; a <= tx + 1; a++) {
-          for (let b = ty - 1; b <= ty + 1; b++) {
-            if (keepWaterTiles.has(packTile(a, b))) return true;
-          }
-        }
-        return false;
-      };
-      const canPlaceLava = (k) => !lava.has(k) && !protectedTiles.has(k) && floor.has(k) &&
-        !keepWaterTiles.has(k) && !touchesKeptWater(unpackTileX(k), unpackTileY(k));
-      const placeLavaTile = (k) => {
-        const tx = unpackTileX(k);
-        const ty = unpackTileY(k);
-        for (let a = tx - 1; a <= tx + 1; a++) {
-          for (let b = ty - 1; b <= ty + 1; b++) {
-            const nk = packTile(a, b);
-            if (floor.get(nk) === T.OCEAN) floor.set(nk, T.ROCK);
-          }
-        }
-        floor.set(k, T.LAVA);
-        lava.set(k, {
-          x: (tx + 0.5) * S,
-          y: (ty + 0.5) * S,
-          radius: LAVA_LIGHT_RADIUS_TILES * S,
-          strength: LAVA_LIGHT_STRENGTH,
-        });
-      };
-
-      const seeds = [...floor.keys()].filter(canPlaceLava);
-      for (let i = seeds.length - 1; i > 0; i--) {
-        const j = int(i + 1);
-        const tmp = seeds[i];
-        seeds[i] = seeds[j];
-        seeds[j] = tmp;
-      }
-      const fillLava = (allowPool) => {
-        const frontier = [...lava.keys()];
-        for (let idx = 0; idx < seeds.length && lava.size < targetLava; idx++) {
-          if (!frontier.length) {
-            const start = seeds[idx];
-            if (!allowPool(start)) continue;
-            placeLavaTile(start);
-            frontier.push(start);
-          }
-          while (frontier.length && lava.size < targetLava) {
-            const pickIdx = Math.max(0, frontier.length - 1 - int(Math.min(frontier.length, 6)));
-            const cur = frontier.splice(pickIdx, 1)[0];
-            const cx = unpackTileX(cur);
-            const cy = unpackTileY(cur);
-            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-              const nk = packTile(cx + dx, cy + dy);
-              if (allowPool(nk)) {
-                placeLavaTile(nk);
-                frontier.push(nk);
-                if (lava.size >= targetLava) break;
-              }
-            }
-          }
-        }
-      };
-      fillLava(canPlaceLava);
-      if (lava.size < targetLava && keepWaterTiles.size) {
-        keepWaterTiles.clear();
-        fillLava(canPlaceLava);
-      }
-      if (lava.size < targetLava && dungeon) {
-        protectedTiles.clear();
-        for (const k of workDoors.keys()) protectedTiles.add(k);
-        for (const k of dryAccess) protectedTiles.add(k);
-        for (const [fx, fy] of [[dungeon.x, dungeon.y + 4], [dungeon.x + 3, dungeon.y + 6]]) {
-          for (let a = fx - 1; a <= fx + 1; a++) for (let b = fy - 1; b <= fy + 1; b++) protectedTiles.add(packTile(a, b));
-        }
-        seeds.push(...[...floor.keys()].filter(k => !lava.has(k) && !protectedTiles.has(k)));
-        fillLava(k => !lava.has(k) && !protectedTiles.has(k) && floor.has(k));
-      }
-    }
 
     const pool = [{ feature: F.COAL, weights: COAL_VEIN_WEIGHTS }, ...Wilds.MINERALS];
     const total = pool.reduce((n, m) => n + m.weights[depth - 1], 0);
@@ -398,15 +303,6 @@
         frontier.push(packTile(cx + 1, cy), packTile(cx - 1, cy), packTile(cx, cy - 1), packTile(cx, cy + 1));
       }
       if (cluster.length === 1) ore.delete(start);
-    }
-    if (hardcore && ore.size < target - 1) {
-      for (const k of floor.keys()) {
-        if (ore.size >= target) break;
-        if (ore.has(k) || floor.get(k) !== T.ROCK || workDoors.has(k)) continue;
-        let weight = rand() * total;
-        const mineral = pool.find(m => (weight -= m.weights[depth - 1]) < 0) || pool[0];
-        ore.set(k, mineral.feature);
-      }
     }
 
     // Rotate once at generation time. No coordinate conversion in the frame loop.
@@ -618,7 +514,7 @@
       if(node.state) {
         LevelState.apply(g, node.state);
       } else {
-        const levelState = LevelState.create(generate(node.seed, node.depth, node.debug, { hardcore: Boolean(g.isHardcore?.()) }));
+        const levelState = LevelState.create(generate(node.seed, node.depth, node.debug));
         LevelState.apply(g, levelState);
         const room=g.world.dungeon;
         if(room) {

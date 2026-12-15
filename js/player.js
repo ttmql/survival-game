@@ -191,6 +191,14 @@
       this.poisonSources = [];
       this.slowRemainingHours = 0;
       this.speedFactor = 1;
+      this.hallucinationRemainingHours = 0;
+    }
+
+    applyHallucination(gameHours) {
+      if (this.creative) return;
+      const hours = Math.max(0, Number(gameHours) || 0);
+      if (hours <= 0) return;
+      this.hallucinationRemainingHours = Math.max(this.hallucinationRemainingHours || 0, hours);
     }
 
     applyPoison(damage, gameHours, source = null) {
@@ -249,6 +257,10 @@
           this.slowRemainingHours = 0;
           this.speedFactor = 1;
         }
+      }
+
+      if (this.hallucinationRemainingHours > 0) {
+        this.hallucinationRemainingHours = Math.max(0, this.hallucinationRemainingHours - hours);
       }
     }
   }
