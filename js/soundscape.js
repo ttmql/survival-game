@@ -4,7 +4,7 @@
   "use strict";
   const rate = 22050;
   const tone = (hz, end, length, level, delay=0, color=0) => ({hz,end,length,level,delay,color});
-  const air = (hz, length, level, delay=0) => ({hz,length,level,delay,noise:true});
+  const air = (hz, length, level, delay=0, hp=0, attack=.006) => ({hz,length,level,delay,hp,attack,noise:true});
   const tap = (hz, delay=0, level=.13) => tone(hz,hz*.52,.115,level,delay,.25);
   const ring = (hz, delay=0, level=.055, length=.48) => tone(hz,hz*.998,length,level,delay);
   const chime = (...notes) => notes.map((hz,i)=>ring(hz,.095*i,.075,.68));
@@ -14,8 +14,8 @@
   const wood = [tap(290),tap(152,.025),air(880,.11,.1)];
   const stone = [tap(183),air(2100,.12,.16),ring(576,.015,.036,.15)];
   const bank = {};
-  function group(bus, cues) {
-    for (const [name,layers] of Object.entries(cues)) bank[name]={bus,layers};
+  function group(bus, cues, outdoor = false) {
+    for (const [name,layers] of Object.entries(cues)) bank[name]={bus,layers,outdoor};
   }
 
   group("ambient", {
@@ -30,7 +30,14 @@
     furnace:[air(610,1.7,.12),...grit(1740,6,.21),tap(400,.62,.035)],
     dungeon:[ring(146,0,.115,1.6),ring(219,.06,.09,1.4),ring(311,.22,.06,1.3),ring(622,.4,.03,1)],
     cageSpawn:[tone(120,560,.36,.085,0,.24),air(1900,.31,.085),tap(89,.23,.17)],
+    roofDrop:[air(1250,.28,.11,0,260,.045),air(780,.34,.095,.05,180,.06),air(1850,.20,.06,.11,500,.035)],
   });
+  group("ambient", {
+    raindrop:[air(4200,.24,.10,0,950,.035),air(2300,.34,.11,.03,480,.055),air(5600,.20,.075,.09,1800,.03)],
+    waterDrop:[air(3600,.32,.11,0,650,.04),air(5800,.24,.085,.04,1600,.028),air(1700,.36,.085,.08,380,.055)],
+    leafRustle:[air(2600,.92,.11,0,820,.16),air(3900,.82,.085,.28,1350,.14),air(1750,.65,.075,.62,620,.12)],
+    frog:[tone(185,255,.16,.065,0,.55),tone(255,165,.12,.045,.14,.45),tone(195,270,.17,.06,.42,.55),tone(270,175,.13,.04,.56,.45)],
+  }, true);
   group("action", {
     steam:[air(5200,.88,.17),air(970,.53,.14),...grit(2700,5,.07)],
     melt:[air(3210,.21,.11),tone(290,90,.19,.055)],
@@ -77,10 +84,12 @@
     map:[air(1950,.2,.086),air(840,.16,.084,.064)],
     ready:[ring(880,0,.03,.22),ring(1174,.064,.025,.25)],
     unavailable:[tone(223,154,.105,.053,0,.28),tap(205,.085,.036)],
+    wetStep:[air(2400,.22,.15,0,460,.022),air(5200,.19,.12,.03,1450,.016),air(3600,.17,.085,.085,900,.024)],
   });
   group("combat", {
     burn:[air(1920,.47,.18),...grit(3500,4),tone(202,80,.28,.08)],
     scorch:[air(2110,.25,.12),...grit(1500,3)],
+    fireBreath:[air(920,.88,.13),tone(148,76,.78,.072,0,.55),air(2150,.42,.055,.14)],
     swing:[air(1280,.21,.16),tone(410,111,.15,.052)],
     strike:[tap(157,.038,.17),air(680,.14,.16,.033)],
     bow:[tone(448,105,.2,.085,0,.37),air(2460,.19,.09),tap(440)],
@@ -145,17 +154,23 @@
     const size = Math.ceil(rate*Math.max(...layers.map(l=>l.delay+l.length)))+1;
     const buffer = ctx.createBuffer(1,size,rate);
     const data = buffer.getChannelData(0);
-    for (const {hz,end,length,level,delay,color,noise} of layers) {
+    for (const {hz,end,length,level,delay,color,noise,hp=0,attack} of layers) {
       const start=Math.floor(rate*delay), n=Math.floor(length*rate);
       const k=1-Math.exp(-2*Math.PI*hz/rate);
-      let phase=0, low=0;
+      const kh=hp ? 1-Math.exp(-2*Math.PI*hp/rate) : 0;
+      let phase=0, low=0, hpLow=0;
       for(let i=0;i<n;i++) {
         const u=i/n;
-        const envelope=Math.min(1,i/(rate*(noise ? .006 : .003))) * (1-u)**(noise?1.6:2.45);
+        const envelope=Math.min(1,i/(rate*(noise ? (attack || .006) : .003))) * (1-u)**(noise?1.6:2.45);
         let wave;
         if(noise) {
           low+=k*(random()*2-1-low);
-          wave=low;
+          if(kh>0) {
+            hpLow+=kh*(low-hpLow);
+            wave=low-hpLow;
+          } else {
+            wave=low;
+          }
         } else {
           phase+=2*Math.PI*(hz+(end-hz)*u)/rate;
           wave=Math.sin(phase);
@@ -199,8 +214,9 @@
   }
 
   const intervals={shot:.035,blink:.08,impact:.115,arrowWood:.1,arrowStone:.1,steam:.24,pickup:.13,
-    heart:1.18,hunger:16,breath:1.65,burn:.62,scorch:.48,unavailable:.33,
-    ready:.35,rare:.4,flee:.36,monsterDeath:.19,animalDeath:.23,shield:.16};
+    heart:1.18,hunger:16,breath:1.65,burn:.62,scorch:.48,fireBreath:.25,unavailable:.33,
+    ready:.35,rare:.4,flee:.36,monsterDeath:.19,animalDeath:.23,shield:.16,
+    raindrop:.14,waterDrop:.18,roofDrop:.22,leafRustle:1.2,frog:2.2,wetStep:.24};
   const important=new Set(["reviveStart","revivePulse","revive","death","rebirth","heart","breath","broken","shield"]);
   const size=Wilds.CONFIG.TILE_SIZE;
   class Soundscape {
@@ -216,7 +232,15 @@
         this.bus[id]=gain;
       }
       this.outdoor=ctx.createGain();
-      this.outdoor.connect(this.bus.ambient);
+      this.outdoorFilter=ctx.createBiquadFilter?.() || null;
+      if(this.outdoorFilter) {
+        this.outdoorFilter.type="lowpass";
+        this.outdoorFilter.frequency.value=16000;
+        this.outdoor.connect(this.outdoorFilter);
+        this.outdoorFilter.connect(this.bus.ambient);
+      } else {
+        this.outdoor.connect(this.bus.ambient);
+      }
       this.buffers=new Map();
       this.voices=new Set();
       this.loops=new Map();
@@ -231,9 +255,9 @@
       if(id==="combat") this.animalVolume=value;
     }
 
-    prepareAnimalHurt(url,master) {
+    createMediaVoices(url,master,onStop) {
       this.animalVolume=this.bus.combat.gain.value;
-      this.animalVoices=[];
+      const voices=[];
       // file:// permits native audio playback but may silence MediaElementSource
       // for local files. Apply the same volume and distance directly in that case.
       for(let i=0;i<2;i++) {
@@ -245,31 +269,56 @@
           this.ctx.createMediaElementSource(clip).connect(voice.pan);
           voice.pan.connect(this.bus.combat);
         }
-        this.animalVoices.push(voice);
+        voices.push(voice);
       }
       this.ctx.addEventListener("statechange",()=>{
-        if(this.ctx.state!=="running") this.stopAnimalHurt();
+        if(this.ctx.state!=="running") onStop();
       });
+      return voices;
+    }
+
+    stopMediaVoices(voices) {
+      for(const voice of voices || []) voice.clip.pause();
+    }
+
+    playMediaVoice(voices,nextKey,mob,baseVolume,cooldown) {
+      const now=this.ctx.currentTime;
+      if(this.ctx.state!=="running" || !this.animalVolume || now<(this.next.get(nextKey) || 0)) return;
+      const {level,pan}=this.spatial(mob);
+      if(!level) return;
+      const voice=voices?.find(v=>v.clip.paused || v.clip.ended);
+      if(!voice) return;
+      const clip=voice.clip;
+      clip.volume=Math.min(1,baseVolume*level*(voice.pan ? 1 : this.animalVolume*voice.master.gain.value));
+      if(voice.pan) voice.pan.pan.value=pan;
+      clip.currentTime=0;
+      this.next.set(nextKey,now+cooldown);
+      clip.play().catch(()=>{});
+    }
+
+    prepareAnimalHurt(url,master) {
+      this.animalVoices=this.createMediaVoices(url,master,()=>this.stopAnimalHurt());
     }
 
     stopAnimalHurt() {
-      for(const voice of this.animalVoices || []) voice.clip.pause();
+      this.stopMediaVoices(this.animalVoices);
     }
 
     animalHurt(mob) {
-      const now=this.ctx.currentTime;
-      if(this.ctx.state!=="running" || !this.animalVolume || now<this.next.get("animalHurt")) return;
-      const {level,pan}=this.spatial(mob);
-      if(!level) return;
-      const voice=this.animalVoices?.find(v=>v.clip.paused || v.clip.ended);
-      if(!voice) return;
-      const clip=voice.clip;
       // The original stereo WAV peaks around 0.42 RMS over 80 ms.
-      clip.volume=Math.min(1,.16*level*(voice.pan ? 1 : this.animalVolume*voice.master.gain.value));
-      if(voice.pan) voice.pan.pan.value=pan;
-      clip.currentTime=0;
-      this.next.set("animalHurt",now+.16);
-      clip.play().catch(()=>{});
+      this.playMediaVoice(this.animalVoices,"animalHurt",mob,.16,.16);
+    }
+
+    prepareNailongLaugh(url,master) {
+      this.nailongLaughVoices=this.createMediaVoices(url,master,()=>this.stopNailongLaugh());
+    }
+
+    stopNailongLaugh() {
+      this.stopMediaVoices(this.nailongLaughVoices);
+    }
+
+    nailongLaugh(mob) {
+      this.playMediaVoice(this.nailongLaughVoices,"nailongLaugh",mob,.28,1.8);
     }
 
     buffer(name) {
@@ -296,7 +345,8 @@
       if(!sound || now<this.next.get(name) || this.ctx.state==="closed") return;
       const {level,pan}=this.spatial(point,name==="shot"?18:17);
       if(!(level>0) || this.voices.size>=(important.has(name)?24:18)) return;
-      const voice=this.voice(name,this.bus[sound.bus],level,pan,false);
+      const targetBus=sound.outdoor ? this.outdoor : this.bus[sound.bus];
+      const voice=this.voice(name,targetBus,level,pan,false);
       this.next.set(name,now+(intervals[name]??.085));
       return voice;
     }
@@ -368,6 +418,7 @@
       if(this.world===game.world) return;
       this.world=game.world;
       this.stopAnimalHurt();
+      this.stopNailongLaugh();
       for(const voice of this.voices) this.fade(voice);
       this.voices.clear();
       this.next.clear();
@@ -377,6 +428,10 @@
       this.nextCave=this.ctx.currentTime+3;
       this.nextAnimal=this.ctx.currentTime+4;
       this.nextBubble=0;
+      this.nextDrop=0;
+      this.nextRoofDrop=0;
+      this.nextLeaf=0;
+      this.nextFrog=0;
     }
 
     firstChest(object) {
@@ -435,6 +490,7 @@
       if(this.indoor!==inside) {
         this.indoor=inside;
         this.outdoor.gain.setTargetAtTime(inside ? .29 : 1,now,.18);
+        this.outdoorFilter?.frequency.setTargetAtTime(inside ? 720 : 16000,now,.18);
       }
       if(!game.isDead && !game.isCreative()) {
         if(p.health>0 && p.health<=p.maxHealth*.2) this.play("heart");
@@ -474,6 +530,57 @@
           this.play("idle_"+mob.type,mob);
         }
         this.nextAnimal=now+5+this.random()*8;
+      }
+      if(!world.depth) {
+        const weather=game.weatherAt?.();
+        const storm=weather==="storm";
+        if(weather==="rain" || storm) {
+          if(inside) {
+            if(now>=this.nextRoofDrop) {
+              const angle=this.random()*Math.PI*2, dist=(2+this.random()*4)*size;
+              this.play("roofDrop",{x:p.x+Math.cos(angle)*dist,y:p.y+Math.sin(angle)*dist});
+              this.nextRoofDrop=now+(storm?.22+this.random()*.43:.38+this.random()*.72);
+            }
+          } else {
+            if(now>=this.nextDrop) {
+              const angle=this.random()*Math.PI*2, dist=(2+this.random()*5)*size;
+              const px=p.x+Math.cos(angle)*dist, py=p.y+Math.sin(angle)*dist;
+              const tx=Math.floor(px/size), ty=Math.floor(py/size);
+              const cue=world.terrainAt?.(tx,ty)===Wilds.TERRAIN.OCEAN?"waterDrop":"raindrop";
+              this.play(cue,{x:px,y:py});
+              this.nextDrop=now+(storm?.26+this.random()*.42:.42+this.random()*.68);
+            }
+            if(now>=this.nextLeaf) {
+              const ptx=Math.floor(p.x/size), pty=Math.floor(p.y/size), trees=[];
+              for(let dy=-6;dy<=6;dy+=2) {
+                for(let dx=-6;dx<=6;dx+=2) {
+                  if(world.featureAt?.(ptx+dx,pty+dy)===Wilds.FEATURE.TREE) trees.push({tx:ptx+dx,ty:pty+dy});
+                }
+              }
+              if(trees.length) {
+                const tree=trees[Math.floor(this.random()*trees.length)];
+                this.play("leafRustle",tree);
+              }
+              this.nextLeaf=now+(storm?1.6+this.random()*2.2:2.8+this.random()*3.4);
+            }
+            if(weather==="rain" && now>=this.nextFrog) {
+              const ptx=Math.floor(p.x/size), pty=Math.floor(p.y/size), spots=[];
+              for(let dy=-6;dy<=6;dy+=3) {
+                for(let dx=-6;dx<=6;dx+=3) {
+                  const t=world.terrainAt?.(ptx+dx,pty+dy);
+                  if(t===Wilds.TERRAIN.GRASS || t===Wilds.TERRAIN.OCEAN) spots.push({tx:ptx+dx,ty:pty+dy});
+                }
+              }
+              if(spots.length) {
+                const spot=spots[Math.floor(this.random()*spots.length)];
+                this.play("frog",spot);
+              }
+              const hour=game.clock?.hours ?? 12;
+              const night=hour>=18 || hour<6;
+              this.nextFrog=now+(night?5+this.random()*6:8+this.random()*8);
+            }
+          }
+        }
       }
     }
   }

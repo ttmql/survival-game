@@ -1005,7 +1005,7 @@
         this.selectedSlot = null;
       }
 
-      this.spawnDrop(stack.itemId, stack.count, dropTile.tx, dropTile.ty, stack.durability, stack.skillReadyAt);
+      this.spawnDrop(stack.itemId, stack.count, dropTile.tx, dropTile.ty, stack.durability, stack.skillReadyAt, { requireExit: true });
       this.renderInventory();
       this.syncHeldStats();
       this.hideItemDetails();

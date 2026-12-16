@@ -11,7 +11,10 @@
   const { CONFIG, FEATURE, TERRAIN, TERRAIN_META } = Wilds;
 
   const MINING_RANGE = 2;
-  const PICKUP_RADIUS = CONFIG.TILE_SIZE * 0.8;
+  const PICKUP_RADIUS = CONFIG.TILE_SIZE;
+  const DROP_COLLECT_RADIUS = 6;
+  const DROP_MAGNET_MIN_SPEED = 115;
+  const DROP_MAGNET_EXTRA_SPEED = 110;
   const CAGE_LIVE_LIMIT = 10;
   const BASE_MINING_DURATION_MS = 650;
   const HAND_MINING_MULTIPLIER = 4;
@@ -425,6 +428,8 @@
       this.foodPress = null;
       this.suppressSlotClickUntil = 0;
       this.combatMusicUntil = 0;
+      this.stormLightning = null;
+      this.nextLightningIn = 3.5 + Math.random() * 4.5;
       this.audio = new Wilds.AudioDirector();
       this.placedObjects = new Map();
       this.placedObjectTiles = new Map();
@@ -1047,6 +1052,57 @@
       return { darkness: Math.max(light.darkness, weather === "storm" ? 0.49 : 0.21), warm: 0 };
     }
 
+    updateStormEffects(dt) {
+      if (dt <= 0) return;
+      if (this.weatherAt() !== "storm") {
+        this.stormLightning = null;
+        if (!Number.isFinite(this.nextLightningIn) || this.nextLightningIn < 3) {
+          this.nextLightningIn = 3 + Math.random() * 3;
+        }
+        return;
+      }
+      if (this.stormLightning) {
+        const s = this.stormLightning;
+        s.elapsed += dt;
+        if (s.thunderPending && s.elapsed >= s.thunderDelay) {
+          s.thunderPending = false;
+          this.audio?.playThunder?.({ near: s.near, pan: s.pan });
+        }
+        if (s.elapsed >= s.flashDuration && !s.thunderPending) {
+          this.stormLightning = null;
+        }
+        return;
+      }
+      this.nextLightningIn = (this.nextLightningIn ?? 4) - dt;
+      if (this.nextLightningIn <= 0) {
+        const near = Math.random() < 0.38;
+        const pan = (Math.random() * 2 - 1) * 0.78;
+        this.stormLightning = {
+          near,
+          pan,
+          elapsed: 0,
+          flashDuration: near ? 0.36 : 0.26,
+          flashStrength: near ? 0.68 : 0.22,
+          thunderDelay: near ? 0.16 + Math.random() * 0.16 : 0.48 + Math.random() * 0.48,
+          thunderPending: true,
+        };
+        this.nextLightningIn = 6 + Math.random() * 9;
+      }
+    }
+
+    lightningIntensity() {
+      const s = this.stormLightning;
+      if (!s || s.elapsed >= s.flashDuration || s.flashDuration <= 0) return 0;
+      const u = Math.max(0, s.elapsed / s.flashDuration);
+      let envelope = 0;
+      if (u < 0.18) envelope = u / 0.18;
+      else if (u < 0.42) envelope = 1 - ((u - 0.18) / 0.24) * 0.82;
+      else if (u < 0.58) envelope = 0.18 + ((u - 0.42) / 0.16) * 0.5;
+      else envelope = Math.max(0, 0.68 * (1 - (u - 0.58) / 0.42));
+      const roomScale = this.closedRoomAtPosition?.(this.player?.x, this.player?.y) ? 0.28 : 1;
+      return envelope * s.flashStrength * roomScale;
+    }
+
     updateAudio(now) {
       if (!this.audio || !this.started) return;
       this.audio.field?.update(this);
@@ -1061,6 +1117,9 @@
         if (last && Math.hypot(this.player.x - last.x, this.player.y - last.y) > 0.05 && now >= (this.nextStepSoundAt || 0)) {
           const medium = this.player.waterDepth ? "water" : this.player.terrain === TERRAIN.ROCK ? "rock" : "grass";
           this.audio.playFootstep?.(medium);
+          if (!this.player.waterDepth && this.isOpenAirRainAt?.(this.player.x, this.player.y)) {
+            this.audio?.cue?.("wetStep");
+          }
           if (this.world.depth) this.audio?.cue?.("caveEcho");
           this.nextStepSoundAt = now + 320;
         }
@@ -1151,6 +1210,8 @@
       this.closeSleep();
       this.clearFoodPress();
       this.combatMusicUntil = 0;
+      this.stormLightning = null;
+      this.nextLightningIn = 3.5 + Math.random() * 4.5;
       this.isDead = false;
       this.baseRespawn = null;
       this.lastDeath = null;
@@ -1313,6 +1374,7 @@
         this.clock.update(delta);
         this.updateAccessories(delta);
         if (this.waterJet && (this.waterJet.life -= delta) <= 0) this.waterJet = null;
+        this.updateStormEffects(delta);
         this.updateFarming(delta);
         this.updateSkills(delta);
         this.updatePortalEffects(delta);
@@ -1343,7 +1405,7 @@
           this.refreshPointerTile();
           this.updatePointerTarget();
           this.updateMining(now);
-          this.collectNearbyDrops(now);
+          this.collectNearbyDrops(now, delta);
           this.withCollisionTiles(() => {
             this.updateMobs(delta, now);
             this.capturePortalEntrants();
@@ -1381,6 +1443,7 @@
         summoner: this.summoner,
         summonerTarget: this.summoner.worldPreview(),
         weather: this.weatherAt(),
+        lightning: this.lightningIntensity(),
         waterJet: this.waterJet,
         lantern: this.hasLantern(),
         hardcore: this.isHardcore(),
@@ -2224,18 +2287,20 @@
     }
 
     dropDistance(drop) {
-      const centerX = (drop.tx + 0.5) * CONFIG.TILE_SIZE;
-      const centerY = (drop.ty + 0.5) * CONFIG.TILE_SIZE;
+      const centerX = Number.isFinite(drop.x) ? drop.x : (drop.tx + 0.5) * CONFIG.TILE_SIZE;
+      const centerY = Number.isFinite(drop.y) ? drop.y : (drop.ty + 0.5) * CONFIG.TILE_SIZE;
       return Math.hypot(this.player.x - centerX, this.player.y - centerY);
     }
 
-    spawnDrop(itemId, count, tx, ty, durability, skillReadyAt) {
+    spawnDrop(itemId, count, tx, ty, durability, skillReadyAt, options = null) {
       if (this.world?.terrainAt?.(tx, ty) === TERRAIN.LAVA) {
         this.audio?.cue?.("melt", { tx, ty });
         return;
       }
       const now = performance.now();
-      const distance = this.dropDistance({ tx, ty });
+      const x = (tx + 0.5) * CONFIG.TILE_SIZE;
+      const y = (ty + 0.5) * CONFIG.TILE_SIZE;
+      const distance = Math.hypot(this.player.x - x, this.player.y - y);
 
       this.drops.push({
         id: ++this.dropSequence,
@@ -2245,11 +2310,14 @@
         skillReadyAt,
         tx,
         ty,
+        x,
+        y,
+        attracting: false,
+        pullProgress: 0,
         createdAt: now,
         expiresAt: now + CONFIG.DROP_LIFETIME_MS,
-        // A drop created on top of the player must be stepped away from
-        // before it can be picked back up.
-        armed: distance > PICKUP_RADIUS,
+        // Deliberately thrown items wait for the player to leave range before magnetizing back.
+        armed: options?.requireExit ? distance > PICKUP_RADIUS + 1e-6 : true,
       });
     }
 
@@ -2263,10 +2331,11 @@
       }
     }
 
-    collectNearbyDrops(now) {
-      if (!this.drops.length || !this.player) return;
+    collectNearbyDrops(now, dt = 0) {
+      if (!this.drops.length || !this.player || this.player.portalFrozen) return;
 
       const time = Number.isFinite(now) ? now : performance.now();
+      const playerRoom = this.closedRoomAtPosition?.(this.player.x, this.player.y) || null;
       let changed = false;
 
       for (let i = this.drops.length - 1; i >= 0; i -= 1) {
@@ -2277,16 +2346,55 @@
           continue;
         }
 
-        const distance = this.dropDistance(drop);
+        if (!Number.isFinite(drop.x)) drop.x = (drop.tx + 0.5) * CONFIG.TILE_SIZE;
+        if (!Number.isFinite(drop.y)) drop.y = (drop.ty + 0.5) * CONFIG.TILE_SIZE;
+
+        const dx = this.player.x - drop.x;
+        const dy = this.player.y - drop.y;
+        const distance = Math.hypot(dx, dy);
 
         if (!drop.armed) {
-          if (distance > PICKUP_RADIUS) {
+          if (distance > PICKUP_RADIUS + 1e-6) {
             drop.armed = true;
           }
+          drop.attracting = false;
+          drop.pullProgress = 0;
           continue;
         }
 
-        if (distance > PICKUP_RADIUS) continue;
+        if (distance > PICKUP_RADIUS + 1e-6) {
+          drop.attracting = false;
+          drop.pullProgress = 0;
+          continue;
+        }
+
+        if ((this.closedRoomAtPosition?.(drop.x, drop.y) || null) !== playerRoom) {
+          drop.attracting = false;
+          drop.pullProgress = 0;
+          continue;
+        }
+
+        if (this.inventory?.canAccept && !this.inventory.canAccept(drop.itemId, drop.count)) {
+          drop.attracting = false;
+          drop.pullProgress = 0;
+          continue;
+        }
+
+        if (dt > 0 && distance > DROP_COLLECT_RADIUS) {
+          const ratio = Math.max(0, Math.min(1, 1 - distance / PICKUP_RADIUS));
+          const step = (DROP_MAGNET_MIN_SPEED + ratio * DROP_MAGNET_EXTRA_SPEED) * dt;
+          if (step < distance - DROP_COLLECT_RADIUS) {
+            drop.x += (dx / distance) * step;
+            drop.y += (dy / distance) * step;
+            drop.tx = Math.floor(drop.x / CONFIG.TILE_SIZE);
+            drop.ty = Math.floor(drop.y / CONFIG.TILE_SIZE);
+            drop.attracting = true;
+            drop.pullProgress = Math.max(0, Math.min(1, 1 - (distance - step) / PICKUP_RADIUS));
+            continue;
+          }
+          drop.x = this.player.x;
+          drop.y = this.player.y;
+        }
 
         const item = this.inventory.itemDefinition(drop.itemId);
         let accepted = 0;
@@ -2295,7 +2403,11 @@
         } else {
           accepted = this.inventory.addItem(drop.itemId, drop.count);
         }
-        if (accepted <= 0) continue;
+        if (accepted <= 0) {
+          drop.attracting = false;
+          drop.pullProgress = 0;
+          continue;
+        }
         this.audio?.cue?.(drop.itemId === "ancient_gem" ? "relic" : "pickup");
         this.showToast("拾取了【" + Wilds.ITEMS[drop.itemId].name + "】", 1300);
 
@@ -2304,6 +2416,9 @@
 
         if (drop.count <= 0) {
           this.drops.splice(i, 1);
+        } else {
+          drop.attracting = false;
+          drop.pullProgress = 0;
         }
       }
 

@@ -50,21 +50,27 @@
       ctx.restore();
     },
 
-    drawWeather(weather, displayTime) {
+    drawWeather(weather, displayTime, lightning = 0) {
       if (weather !== "rain" && weather !== "storm") return;
       const ctx = this.ctx;
       ctx.save();
       const storm = weather === "storm";
+      const windShift = storm ? 2.8 + Math.sin(displayTime * 0.9) * 1.4 : 1.5;
       ctx.strokeStyle = storm ? "#b9dfff70" : "#c8eaff4a";
       ctx.lineWidth = 0.7;
       ctx.beginPath();
       for (let i = 0; i < (storm ? 195 : 95); i++) {
-        const a = (i * 173.17 + displayTime * 42) % VIEW_W;
+        const a = (i * 173.17 + displayTime * (storm ? 68 : 42)) % VIEW_W;
         const b = (i * 83.71 + displayTime * (224 + i % 7 * 12)) % VIEW_H;
         ctx.moveTo(a, b);
-        ctx.lineTo(a + 1.5, b + (storm ? 9 : 6));
+        ctx.lineTo(a + windShift, b + (storm ? 9 : 6));
       }
       ctx.stroke();
+      if (lightning > 0.005) {
+        const alpha = Math.min(this.reduceMotion ? 0.18 : 0.52, lightning * (this.reduceMotion ? 0.3 : 0.72));
+        ctx.fillStyle = "rgba(218, 236, 255, " + alpha.toFixed(3) + ")";
+        ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      }
       ctx.restore();
     },
 

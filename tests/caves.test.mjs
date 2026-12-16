@@ -420,3 +420,172 @@ for(const f of [F.COAL,F.SILICA,...W.MINERALS.map(m=>m.feature)]) {
   assert.equal(draws,1);
 }
 console.log("Parallel volley, durability and mineral markers passed");
+
+{
+  const makeCtx = (grads = []) => {
+    const host = {};
+    const target = {
+      canvas: host,
+      createRadialGradient(...args) {
+        grads.push(args);
+        return { addColorStop() {} };
+      },
+    };
+    const proxy = new Proxy(target, {
+      get(obj, prop) {
+        if (prop in obj) return obj[prop];
+        return () => {};
+      },
+      set(obj, prop, value) {
+        obj[prop] = value;
+        return true;
+      },
+    });
+    return { proxy, host };
+  };
+  const makeCanvas = (grads) => {
+    const { proxy, host } = makeCtx(grads);
+    const canvas = { width: 0, height: 0, getContext: () => proxy };
+    host.width = 480;
+    host.height = 300;
+    Object.defineProperty(proxy, "canvas", { value: canvas, configurable: true });
+    return canvas;
+  };
+  const rCtx = vm.createContext({
+    console,
+    Math,
+    performance,
+    Image: class {},
+    window: {},
+    document: {
+      readyState: "loading",
+      addEventListener() {},
+      createElement: () => makeCanvas([]),
+    },
+  });
+  const RW = loadScripts(rCtx, ["config", "buildings", "world", "caves", "renderer"]);
+  const renderer = new RW.Renderer(makeCanvas([]));
+  const lightGradients = [];
+  const origGrad = renderer.lightCtx.createRadialGradient.bind(renderer.lightCtx);
+  renderer.lightCtx.createRadialGradient = (...args) => {
+    lightGradients.push(args);
+    return origGrad(...args);
+  };
+  const nearLava = { x: 110, y: 10, radius: 80, strength: 0.85 };
+  const farLava = { x: 2010, y: 10, radius: 80, strength: 0.85 };
+  const lavaMap = new Map([[1, nearLava], [2, farLava]]);
+  renderer.setWorld({
+    seed: 1,
+    depth: 2,
+    terrainAt: () => RW.TERRAIN.ROCK,
+    featureAt: () => RW.FEATURE.NONE,
+    isDug: () => false,
+    lava: lavaMap,
+  });
+  const frame = {
+    player: { x: 10, y: 10, tileX: 0, tileY: 0, terrain: RW.TERRAIN.ROCK, facing: "down", walkPhase: 0, health: 100, maxHealth: 100, isDiving: false },
+    time: 0,
+    lighting: { darkness: 0.9, warm: 0 },
+    drops: [],
+    target: null,
+    placedObjects: new Map(),
+    mobs: [],
+    projectiles: [],
+    roomIndex: null,
+    lantern: false,
+  };
+  renderer.render(frame);
+  assert.equal(renderer.portalLights.length, 1);
+  assert.equal(renderer.portalLights[0], nearLava);
+  assert.equal(renderer.portalLights[0].radius, 80);
+  assert.equal(renderer.portalLights[0].strength, 0.85);
+  assert.ok(lightGradients.some(([, , inner, , , outer]) => inner === RW.CONFIG.TILE_SIZE && outer === 80));
+
+  lightGradients.length = 0;
+  lavaMap.delete(1);
+  renderer.render(frame);
+  assert.equal(renderer.portalLights.length, 0);
+  assert.equal(lightGradients.length, 0);
+  console.log("Cave lava lighting regression checks passed");
+}
+
+{
+  const sfxCues = [];
+  const thunderCalls = [];
+  const footsteps = [];
+  let weather = "storm";
+  let depth = 0;
+  let enclosed = false;
+  const sg = Object.create(Game.prototype);
+  Object.assign(sg, {
+    world: { get depth() { return depth; }, terrainAt: () => T.GRASS, featureAt: () => F.NONE },
+    clock: new W.GameClock(),
+    player: { x: 10, y: 10, moving: true, waterDepth: 0, terrain: T.GRASS },
+    mobs: [],
+    isDead: false,
+    started: true,
+    combatMusicUntil: 0,
+    nextStepSoundAt: 0,
+    lastStepPosition: { x: 0, y: 0 },
+    stormLightning: null,
+    nextLightningIn: 0.1,
+    weatherAt: () => (depth ? "clear" : weather),
+    closedRoomAtPosition: () => (enclosed ? 1 : null),
+    canUseWorldInput: () => true,
+    isOpenAirRainAt: (x, y) => !depth && (weather === "rain" || weather === "storm") && !enclosed,
+    audio: {
+      playThunder(args) { thunderCalls.push(args); },
+      playFootstep(m) { footsteps.push(m); },
+      cue(name) { sfxCues.push(name); },
+      update() {},
+    },
+  });
+
+  // Storm triggers lightning flash first, then thunder after thunderDelay; indoor dims flash.
+  sg.updateStormEffects(0.15);
+  assert.ok(sg.stormLightning);
+  assert.equal(thunderCalls.length, 0);
+  sg.updateStormEffects(0.05);
+  const outdoorFlash = sg.lightningIntensity();
+  assert.ok(outdoorFlash > 0);
+  enclosed = true;
+  const indoorFlash = sg.lightningIntensity();
+  assert.ok(indoorFlash > 0 && indoorFlash < outdoorFlash * 0.35);
+  enclosed = false;
+
+  sg.updateStormEffects(sg.stormLightning.thunderDelay + 0.1);
+  assert.equal(thunderCalls.length, 1);
+  assert.equal(typeof thunderCalls[0].near, "boolean");
+  assert.ok(thunderCalls[0].pan >= -0.78 && thunderCalls[0].pan <= 0.78);
+
+  // Entering caves or clearing weather clears active lightning immediately.
+  sg.nextLightningIn = 0.05;
+  sg.updateStormEffects(0.1);
+  assert.ok(sg.stormLightning);
+  depth = 1;
+  sg.updateStormEffects(0.05);
+  assert.equal(sg.stormLightning, null);
+  assert.equal(sg.lightningIntensity(), 0);
+  depth = 0;
+
+  // Open-air rain triggers wetStep alongside normal footsteps; indoor, water or clear weather do not.
+  weather = "rain";
+  sg.updateAudio(1000);
+  assert.deepEqual(footsteps, ["grass"]);
+  assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
+
+  enclosed = true;
+  sg.updateAudio(1500);
+  assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
+
+  enclosed = false;
+  sg.player.waterDepth = 1;
+  sg.updateAudio(2000);
+  assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
+
+  sg.player.waterDepth = 0;
+  weather = "clear";
+  sg.updateAudio(2500);
+  assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
+  console.log("Storm lightning, thunder timing and wet footsteps checks passed");
+}

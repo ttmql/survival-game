@@ -260,6 +260,7 @@ test("nailong deals 20 melee damage, drops lollipop, and lollipop heals with 1-h
   g.isMobInView = () => true;
   g.closedRoomAtPosition = () => null;
   nailong.x = g.player.x + 10; nailong.y = g.player.y; nailong.attackAt = 0;
+  nailong.fireBreathCooldown = 6;
   g.updateMobs(0.05, 1000);
   assert.equal(g.player.health, 80);
 
@@ -307,5 +308,152 @@ test("nailong deals 20 melee damage, drops lollipop, and lollipop heals with 1-h
   g.damagePlayer(20, nailong);
   assert.equal(g.player.health, 0);
   assert.equal(g.deathReasonText(), "你被【奶龙】击败了");
+});
+test("nailong laughs periodically when aggroed, tries 7-tile spreading avoidable fire within 10 tiles every 6s", () => {
+  const g = game();
+  let blockedWall = false;
+  g.placedObjects = new Map();
+  g.placedObjectTiles = new Map();
+  g.world = {
+    findSpawn: () => ({ tx: 0, ty: 0 }),
+    terrainAt: () => W.TERRAIN.GRASS,
+    featureAt: (tx, ty) => (blockedWall && tx === 3 && ty === 0 ? W.FEATURE.TREE : W.FEATURE.NONE),
+  };
+  g.player.world = g.world;
+  g.wanderMob = () => {};
+  g.canMonsterAggro = () => true;
+  g.closedRoomAtPosition = () => null;
+
+  let laughs = 0;
+  const cues = [];
+  g.audio = {
+    playNailongLaugh() { laughs++; },
+    playAnimalHurt() {},
+    playMonsterHurt() {},
+    playPlayerHurt() {},
+    cue(name) { cues.push(name); },
+  };
+
+  let inView = false;
+  g.isMobInView = () => inView;
+  const nailong = g.spawnMob("nailong", 5, 0); // x=110, y=10 -> player x=10, y=10 (5 tiles left)
+  const cow = g.spawnMob("cow", 3, 0);         // x=70, y=10 (on path, 2 tiles from nailong)
+  const zombie = g.spawnMob("zombie", 4, 0);   // x=90, y=10 (on path, 1 tile from nailong, >23px from player after 0.9s)
+  const farCow = g.spawnMob("cow", -5, 0);     // x=-90, y=10 (10 tiles left of nailong, out of 7-tile reach)
+
+  g.updateMobs(0.1, 1000);
+  assert.equal(nailong.aggro, false);
+  assert.equal(laughs, 0);
+  assert.equal(nailong.laughTimer, 0);
+  assert.equal(nailong.fireBreath, null);
+
+  // Flame expands progressively from the mouth instead of hitting the full 7 tiles instantly.
+  inView = true;
+  g.updateMobs(0.1, 2000);
+  assert.equal(nailong.aggro, true);
+  assert.equal(laughs, 1);
+  assert.equal(nailong.laughTimer, 3);
+  assert.ok(nailong.fireBreath);
+  assert.ok(nailong.fireBreath.length > 0 && nailong.fireBreath.length < 40,
+    `initial flame spread must be partial, got ${nailong.fireBreath.length}`);
+  assert(cues.includes("fireBreath"));
+  assert.equal(zombie.health, 55);
+  assert.equal(cow.health, 100);
+  assert.equal(g.player.health, 100);
+
+  // Reaching 0.6s extends to full 7 tiles (140px), hitting remaining targets once for 15.
+  for (let s = 1; s <= 5; s++) g.updateMobs(0.1, 2000 + s * 100);
+  assert.equal(nailong.fireBreath.length, 140);
+  assert.equal(cow.health, 85);
+  assert.equal(zombie.health, 55);
+  assert.equal(g.player.health, 85);
+  assert.equal(farCow.health, 100);
+  assert.equal(nailong.health, 70);
+
+  // Remaining 0.4s finishes the 1s duration without double-hitting, leaving 6s cooldown active.
+  for (let s = 6; s <= 9; s++) g.updateMobs(0.1, 2000 + s * 100);
+  assert.equal(cow.health, 85);
+  assert.equal(zombie.health, 55);
+  assert.equal(g.player.health, 85);
+  assert.equal(nailong.fireBreath, null);
+  assert.ok(nailong.fireBreathCooldown > 4.9);
+  assert.ok(Math.abs(nailong.laughTimer - 2.1) < 1e-6);
+
+  // Laugh animation timer ticks down to 0 and resets to 3 when laugh triggers again.
+  nailong.laughTimer = 0.05;
+  nailong.laughCooldown = 5;
+  g.updateMobs(0.1, 2950);
+  assert.equal(nailong.laughTimer, 0);
+  nailong.laughCooldown = 0.05;
+  g.updateMobs(0.1, 3050);
+  assert.equal(laughs, 2);
+  assert.equal(nailong.laughTimer, 3);
+
+  // Sidestepping perpendicular to the locked flame cone lets the player dodge with 0 damage.
+  zombie.attackAt = 99999;
+  nailong.fireBreath = null;
+  nailong.fireBreathCooldown = 0;
+  nailong.x = (5 + 0.5) * W.CONFIG.TILE_SIZE; nailong.y = 10; nailong.lastSafeX = nailong.x;
+  g.player.x = 10; g.player.y = 10;
+  g.player.health = 100;
+  g.updateMobs(0.1, 4000);
+  assert.ok(nailong.fireBreath);
+  assert.equal(g.player.health, 100);
+  g.player.y += 28;
+  for (let s = 1; s <= 9; s++) g.updateMobs(0.1, 4000 + s * 100);
+  assert.equal(nailong.fireBreath, null);
+  assert.equal(g.player.health, 100);
+
+  // Lateral cone spread hits off-axis targets far away (6 tiles) while missing same offset near mouth (1 tile).
+  const wideCow = g.spawnMob("cow", -1, 0);     // x=-10 (6 tiles left), shifted +16px laterally
+  wideCow.y = 10 + 16; wideCow.lastSafeY = wideCow.y;
+  const nearSideCow = g.spawnMob("cow", 4, 0);  // x=90 (1 tile left), shifted +16px laterally
+  nearSideCow.y = 10 + 16; nearSideCow.lastSafeY = nearSideCow.y;
+  nailong.fireBreath = null;
+  nailong.fireBreathCooldown = 0;
+  g.player.x = 10; g.player.y = 10;
+  g.updateMobs(0.6, 5000);
+  assert.equal(wideCow.health, 85);
+  assert.equal(nearSideCow.health, 100);
+
+  // After 6s cooldown completes, flame triggers again; a solid tree blocks it and shields units behind.
+  nailong.fireBreath = null;
+  nailong.fireBreathCooldown = 6;
+  g.updateMobs(5.9, 11000);
+  assert.equal(nailong.fireBreath, null);
+  blockedWall = true;
+  zombie.attackAt = 99999;
+  zombie.x = (2 + 0.5) * W.CONFIG.TILE_SIZE; zombie.y = 10; zombie.lastSafeX = zombie.x;
+  zombie.health = 55;
+  nailong.x = (5 + 0.5) * W.CONFIG.TILE_SIZE; nailong.y = 10;
+  nailong.lastSafeX = nailong.x; nailong.lastSafeY = nailong.y;
+  g.player.x = 10; g.player.y = 10;
+  g.player.health = 85;
+  g.updateMobs(0.6, 11600); // >6s cooldown elapsed; 0.6s into new breath would reach full length if unblocked
+  assert.ok(nailong.fireBreath);
+  assert.ok(nailong.fireBreath.length < 60, `tree at tx=3 must clip flame length, got ${nailong.fireBreath.length}`);
+  assert.equal(zombie.health, 55);
+  assert.equal(g.player.health, 85);
+
+  // Within 10 tiles: nailong attempts fire breath (max flame reach remains 7 tiles); beyond 10 tiles: moves closer.
+  blockedWall = false;
+  nailong.fireBreath = null;
+  nailong.fireBreathCooldown = 0;
+  nailong.x = (10 + 0.5) * W.CONFIG.TILE_SIZE; nailong.y = 10; // x=210 (10 tiles from player at x=10)
+  nailong.lastSafeX = nailong.x;
+  g.player.health = 100;
+  g.updateMobs(0.6, 20000);
+  assert.ok(nailong.fireBreath, "nailong at 10 tiles should attempt fire breath");
+  assert.equal(nailong.fireBreath.length, 140);
+  assert.equal(g.player.health, 100);
+
+  nailong.fireBreath = null;
+  nailong.fireBreathCooldown = 0;
+  nailong.x = (11 + 0.5) * W.CONFIG.TILE_SIZE; nailong.y = 10; // x=230 (11 tiles from player at x=10)
+  nailong.lastSafeX = nailong.x;
+  const beforeX = nailong.x;
+  g.updateMobs(0.1, 21000);
+  assert.equal(nailong.fireBreath, null);
+  assert.ok(nailong.x < beforeX);
 });
 console.log(`\n${passed} creature integration checks passed`);

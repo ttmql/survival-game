@@ -571,22 +571,27 @@
 
       for (let i = 0; i < drops.length; i += 1) {
         const drop = drops[i];
-        const offsetX = drop.id % 2 === 0 ? 8 : -8;
-        const sx = Math.round(drop.tx * TILE - camX + TILE / 2 + offsetX);
-        const sy = Math.round(drop.ty * TILE - camY + TILE / 2 + 7);
+        const wx = Number.isFinite(drop.x) ? drop.x : (drop.tx + 0.5) * TILE;
+        const wy = Number.isFinite(drop.y) ? drop.y : (drop.ty + 0.5) * TILE;
+        const pull = drop.attracting ? Math.max(0, Math.min(1, drop.pullProgress || 0)) : 0;
+        const baseOffsetX = drop.id % 2 === 0 ? 8 : -8;
+        const sx = Math.round(wx - camX + baseOffsetX * (1 - pull));
+        const sy = Math.round(wy - camY + 7 * (1 - pull) - pull * 4);
         if (sx < -12 || sy < -12 || sx > VIEW_W + 12 || sy > VIEW_H + 12) continue;
 
-        const bob = Math.sin(time * 3.2 + drop.id * 1.7) * 1;
+        const bob = Math.sin(time * 3.2 + drop.id * 1.7) * (1 - pull * 0.6);
 
         ctx.fillStyle = halos[drop.itemId] || "rgba(236, 208, 139, 0.18)";
         ctx.beginPath();
         ctx.ellipse(sx, sy + 3, 9, 4.5, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = "rgba(7, 16, 10, 0.35)";
-        ctx.beginPath();
-        ctx.ellipse(sx, sy + 5, 5, 1.6, 0, 0, Math.PI * 2);
-        ctx.fill();
+        if (pull < 0.99) {
+          ctx.fillStyle = "rgba(7, 16, 10, " + (0.35 * (1 - pull)).toFixed(3) + ")";
+          ctx.beginPath();
+          ctx.ellipse(sx, sy + 5, 5, 1.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         ctx.fillStyle = drop.itemId === "ancient_gem" ? "#e7c6ff" : "rgba(236, 208, 139, 0.9)";
         ctx.fillRect(sx - 6, sy - 10 + bob, 2, 2);
@@ -597,7 +602,8 @@
           ctx.shadowColor = "#a646ff";
           ctx.shadowBlur = 5 + bob;
         }
-        ctx.scale(2, 2);
+        const scale = 2 * (1 - pull * 0.25);
+        ctx.scale(scale, scale);
         this.drawDropIcon(drop.itemId, 0, 0);
         ctx.restore();
       }

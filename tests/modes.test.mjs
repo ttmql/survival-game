@@ -393,4 +393,72 @@ test('hardcore makes land animals, aquatic animals and monsters within 25 tiles 
     Math.random=realRandom;
   }
 });
+
+test('drops magnetize and auto-collect within 1 tile while respecting bag space, rooms and thrown exit',()=>{
+  const g=game();
+  g.drops=[];g.dropSequence=0;g.closedRoomAtPosition=()=>null;
+  g.player.x=10;g.player.y=10;
+
+  // Beyond 1 tile (40px): neither magnetizes nor collects.
+  g.spawnDrop('wood',1,2,0);
+  g.collectNearbyDrops(1000,0.05);
+  g.collectNearbyDrops(1050,0.05);
+  assert.equal(g.drops.length,1);
+  assert.equal(g.drops[0].x,50);
+  assert.equal(g.drops[0].attracting,false);
+  assert.equal(g.inventory.countItem('wood'),0);
+
+  // Within 1 tile (20px): smoothly pulls toward player over frames and auto-collects.
+  g.player.x=30;g.player.y=10;
+  g.collectNearbyDrops(1100,0.04);
+  assert.equal(g.drops.length,1);
+  assert.equal(g.drops[0].attracting,true);
+  assert(g.drops[0].x<50 && g.drops[0].x>30);
+  assert(g.drops[0].pullProgress>0);
+  for(let k=1;k<=6 && g.drops.length;k++) g.collectNearbyDrops(1100+k*40,0.04);
+  assert.equal(g.drops.length,0);
+  assert.equal(g.inventory.countItem('wood'),1);
+
+  // Full inventory: stays unattracted even within 1 tile.
+  for(let n=0;n<8;n++) g.inventory.setSlot('equipment',n,{itemId:'wood',count:64});
+  for(let n=0;n<32;n++) g.inventory.setSlot('backpack',n,{itemId:'wood',count:64});
+  g.player.x=10;g.player.y=10;
+  g.spawnDrop('rock',2,1,0);
+  assert.equal(g.inventory.canAccept('rock',2),false);
+  g.collectNearbyDrops(1300,0.05);
+  assert.equal(g.drops.length,1);
+  assert.equal(g.drops[0].attracting,false);
+  assert.equal(g.drops[0].x,30);
+
+  // Across closed room boundary: does not pull through walls.
+  const rg=game();
+  rg.drops=[];rg.dropSequence=0;rg.player.x=10;rg.player.y=10;
+  rg.closedRoomAtPosition=(x)=>(x>=20?1:null);
+  rg.spawnDrop('dirt',1,1,0);
+  rg.collectNearbyDrops(1400,0.05);
+  assert.equal(rg.drops.length,1);
+  assert.equal(rg.drops[0].attracting,false);
+  assert.equal(rg.drops[0].x,30);
+  assert.equal(rg.inventory.countItem('dirt'),0);
+
+  // Thrown item with requireExit waits until player leaves 1 tile before magnetizing back.
+  const tg=game();
+  tg.drops=[];tg.dropSequence=0;tg.closedRoomAtPosition=()=>null;
+  tg.player.x=10;tg.player.y=10;
+  tg.spawnDrop('rock',1,1,0,undefined,undefined,{requireExit:true});
+  assert.equal(tg.drops[0].armed,false);
+  tg.collectNearbyDrops(1500,0.1);
+  assert.equal(tg.drops.length,1);
+  assert.equal(tg.drops[0].attracting,false);
+  assert.equal(tg.drops[0].x,30);
+
+  tg.player.x=-20;tg.player.y=10;
+  tg.collectNearbyDrops(1600,0.05);
+  assert.equal(tg.drops[0].armed,true);
+
+  tg.player.x=15;tg.player.y=10;
+  for(let k=1;k<=6 && tg.drops.length;k++) tg.collectNearbyDrops(1600+k*50,0.05);
+  assert.equal(tg.drops.length,0);
+  assert.equal(tg.inventory.countItem('rock'),1);
+});
 console.log(`${passed} creative/survival/hardcore mode checks passed`);

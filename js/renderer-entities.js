@@ -173,6 +173,47 @@
       c.restore();
     },
 
+    drawFireBreaths(mobs, camX, camY, time) {
+      const c = this.ctx;
+      for (const mob of mobs) {
+        const breath = mob.fireBreath;
+        if (mob.dying || !breath || breath.length <= 0) continue;
+        const len = breath.length;
+        if (len <= 1) continue;
+        const maxLength = breath.maxLength || 140;
+        const startHalf = breath.startHalfWidth ?? 3;
+        const endHalf = breath.endHalfWidth ?? 14;
+        const fade = Math.min(1, (breath.duration - breath.elapsed) / 0.15);
+        c.save();
+        c.globalAlpha = Math.max(0.15, fade);
+        c.translate(mob.x + breath.dx * 6 - camX, mob.y - 10 + breath.dy * 2 - camY);
+        c.rotate(Math.atan2(breath.dy, breath.dx));
+        for (let i = 2; i <= len; i += 4) {
+          const dRatio = i / maxLength;
+          const tip = len > 8 ? Math.min(1, (len - i + 4) / 10) : 1;
+          const wobble = Math.sin(i * 0.28 - time * 26) * (0.8 + dRatio * 2.2);
+          const half = (startHalf + dRatio * (endHalf - startHalf)) * (0.65 + 0.35 * tip);
+          c.fillStyle = "#d93b18cc";
+          c.fillRect(i - 2, wobble - half, 5, half * 2);
+          c.fillStyle = "#ff8b24ee";
+          c.fillRect(i - 1, wobble * 0.7 - half * 0.7, 4, half * 1.4);
+          if (i < len * 0.78) {
+            const coreHalf = Math.max(1.2, half * 0.36);
+            c.fillStyle = "#fff199";
+            c.fillRect(i, wobble * 0.4 - coreHalf, 3, coreHalf * 2);
+          }
+        }
+        for (let k = 0; k < 6; k++) {
+          const dist = Math.min(len, ((k * 23 + time * 140) % len));
+          const localHalf = startHalf + (dist / maxLength) * (endHalf - startHalf);
+          const spread = (((k * 37 + time * 80) % 20) / 10 - 1) * localHalf;
+          c.fillStyle = k % 2 ? "#ffe57a" : "#ff621f";
+          c.fillRect(dist, spread, 2, 2);
+        }
+        c.restore();
+      }
+    },
+
     drawGiftImage(x, y, radius, alpha = 1) {
       const ctx = this.ctx; ctx.save(); ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.clip();
       ctx.fillStyle = "#fff"; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
@@ -879,7 +920,7 @@
 
         ctx.fillStyle = "rgba(7, 14, 9, 0.28)";
         ctx.beginPath();
-        ctx.ellipse(sx, sy + 8, 7, 2.2, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, sy + 8, mob.type === "nailong" ? 9.5 : 7, 2.2, 0, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.save();
@@ -917,7 +958,7 @@
         if (!mob.dying && (mob.health < mob.maxHealth || mob.aggro)) {
           const width = 18;
           ctx.fillStyle = "rgba(5, 10, 7, 0.72)";
-          const healthY = sy - (mob.type === "enderman" ? 35 : 18);
+          const healthY = sy - (mob.type === "enderman" ? 35 : mob.type === "nailong" ? 24 : 18);
           ctx.fillRect(sx - width / 2, healthY, width, 3);
           ctx.fillStyle = this.mobHealthBarColor(mob);
           ctx.fillRect(sx - width / 2, healthY, width * (mob.health / mob.maxHealth), 3);
@@ -957,7 +998,7 @@
       } else if (mob.type === "dark_lucian") {
         this.drawDarkLucian(0, 0, Boolean(mob.culling));
       } else if (mob.type === "nailong") {
-        this.drawNailong(0, 0, time);
+        this.drawNailong(0, 0, time, mob);
       }
     },
 
@@ -1161,49 +1202,293 @@
       ctx.fillRect(x + 5, y - 1, 7, 1);
     },
 
-    drawNailong(x, y, time) {
+    drawNailong(x, y, time, mob = null) {
       const ctx = this.ctx;
-      const bob = Math.round(Math.sin(time * 6) * 0.8);
-      // 粗壮奶黄色尾巴与橘色尾刺
-      ctx.fillStyle = "#f2c94c";
-      ctx.fillRect(x - 11, y + 1 + bob, 6, 5);
-      ctx.fillRect(x - 13, y - 1 + bob, 4, 4);
-      ctx.fillStyle = "#e87e24";
-      ctx.fillRect(x - 12, y - 3 + bob, 2, 2);
-      ctx.fillRect(x - 9, y - 1 + bob, 2, 2);
-      // 圆滚滚躯干、头冠与背刺
-      ctx.fillStyle = "#f2c94c";
-      ctx.fillRect(x - 7, y - 6 + bob, 14, 12);
-      ctx.fillRect(x - 6, y - 14 + bob, 12, 9);
-      ctx.fillStyle = "#ffdf6b";
-      ctx.fillRect(x - 4, y - 13 + bob, 8, 4);
-      ctx.fillStyle = "#e87e24";
-      ctx.fillRect(x - 7, y - 11 + bob, 2, 3);
-      ctx.fillRect(x - 8, y - 6 + bob, 2, 3);
-      // 米白色肚皮与横纹
-      ctx.fillStyle = "#fff5d1";
-      ctx.fillRect(x - 4, y - 4 + bob, 8, 8);
-      ctx.fillStyle = "#e5b842";
-      ctx.fillRect(x - 3, y - 1 + bob, 6, 1);
-      ctx.fillRect(x - 3, y + 2 + bob, 6, 1);
-      // 小圆手脚
-      ctx.fillStyle = "#e5b842";
-      ctx.fillRect(x - 9, y - 2 + bob, 3, 3);
-      ctx.fillRect(x + 6, y - 2 + bob, 3, 3);
-      ctx.fillRect(x - 5, y + 6 + bob, 4, 3);
-      ctx.fillRect(x + 1, y + 6 + bob, 4, 3);
-      // 豆豆大眼、红晕与微笑嘴
-      ctx.fillStyle = "#1f1812";
-      ctx.fillRect(x - 4, y - 11 + bob, 2, 2);
-      ctx.fillRect(x + 2, y - 11 + bob, 2, 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(x - 4, y - 11 + bob, 1, 1);
-      ctx.fillRect(x + 2, y - 11 + bob, 1, 1);
-      ctx.fillStyle = "#f38b7c";
-      ctx.fillRect(x - 5, y - 8 + bob, 2, 1);
-      ctx.fillRect(x + 3, y - 8 + bob, 2, 1);
-      ctx.fillStyle = "#8f451d";
-      ctx.fillRect(x - 2, y - 7 + bob, 4, 1);
+      const breathing = Boolean(mob?.fireBreath);
+      const hardLaugh = !breathing && Boolean(mob && (mob.laughTimer > 0 || mob.aggro));
+      const faceRight = mob?.fireBreath
+        ? mob.fireBreath.dx >= 0
+        : (mob?.dirX ?? -1) > 0.05;
+      const laughWave = Math.sin(time * (hardLaugh ? 24 : 10));
+      const bob = Math.round(
+        breathing ? Math.sin(time * 24) * 0.45 : hardLaugh ? laughWave * 1.1 : Math.sin(time * 5.2) * 0.55
+      );
+      const step = mob?.moving === false ? 0 : Math.sin(time * 8) * 0.6;
+      const useGrad = typeof ctx.createRadialGradient === "function" && typeof ctx.createLinearGradient === "function";
+
+      ctx.save();
+      ctx.translate(x, y + bob);
+      if (faceRight) ctx.scale(-1, 1);
+      if (hardLaugh) ctx.rotate(laughWave * 0.045);
+
+      // 微外八分开站立的粗壮双腿（圆润收脚、无尾巴、居中留出高弧裆部）
+      const drawLeg = (traceLeg, lx, ly) => {
+        ctx.save();
+        traceLeg();
+        if (useGrad) {
+          const g = ctx.createLinearGradient(lx - 2, ly - 3, lx + 3, ly + 4);
+          g.addColorStop(0, "#be982b");
+          g.addColorStop(0.55, "#d8b53e");
+          g.addColorStop(1, "#a07a21");
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle = "#d5b13b";
+        }
+        ctx.fill();
+        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = "#7a5e22";
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawLeg(() => {
+        const dy = step * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(-7.2, 2.8 + dy);
+        ctx.quadraticCurveTo(-7.9, 6.0 + dy, -7.5, 8.2 + dy);
+        ctx.quadraticCurveTo(-5.5, 8.9 + dy, -3.7, 8.2 + dy);
+        ctx.quadraticCurveTo(-3.2, 6.0 + dy, -2.8, 3.8 + dy);
+        ctx.closePath();
+      }, -5.4, 5.8 + step * 0.5);
+      drawLeg(() => {
+        const dy = -step * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(2.4, 3.8 + dy);
+        ctx.quadraticCurveTo(3.0, 6.2 + dy, 3.3, 8.2 + dy);
+        ctx.quadraticCurveTo(5.6, 8.9 + dy, 7.9, 8.2 + dy);
+        ctx.quadraticCurveTo(8.3, 5.6 + dy, 7.6, 2.4 + dy);
+        ctx.closePath();
+      }, 5.4, 5.8 - step * 0.5);
+
+      // 圆顶前探光头 + 后颈微坡 + 右后超高拱起大驼背 + 圆垂下腹
+      const traceBody = () => {
+        ctx.beginPath();
+        ctx.moveTo(-5.2, -19.2);
+        ctx.bezierCurveTo(-8.8, -19.1, -10.5, -16.5, -10.0, -13.6);
+        ctx.bezierCurveTo(-9.6, -11.3, -7.1, -9.2, -5.8, -8.2);
+        ctx.bezierCurveTo(-8.8, -5.8, -9.8, 0.2, -7.6, 4.4);
+        ctx.bezierCurveTo(-4.6, 6.7, 3.6, 6.8, 7.6, 4.0);
+        ctx.bezierCurveTo(11.6, 1.0, 11.7, -6.4, 7.2, -11.8);
+        ctx.bezierCurveTo(4.0, -15.6, 1.4, -15.9, -0.6, -17.4);
+        ctx.bezierCurveTo(-2.2, -18.7, -3.6, -19.2, -5.2, -19.2);
+        ctx.closePath();
+      };
+
+      ctx.save();
+      traceBody();
+      if (useGrad) {
+        const bodyGrad = ctx.createRadialGradient(-4.8, -14.5, 2, 1.4, -2.5, 20);
+        bodyGrad.addColorStop(0, "#eef07f");
+        bodyGrad.addColorStop(0.46, "#dcbe4b");
+        bodyGrad.addColorStop(0.84, "#bc9632");
+        bodyGrad.addColorStop(1, "#987522");
+        ctx.fillStyle = bodyGrad;
+      } else {
+        ctx.fillStyle = "#dcbe4b";
+      }
+      ctx.fill();
+      ctx.clip();
+
+      // 收折下颌下方的柔顺立体阴影，衬出前探脸庞
+      ctx.fillStyle = "rgba(130, 96, 26, 0.42)";
+      ctx.beginPath();
+      ctx.ellipse(-6.2, -7.8, 2.8, 1.4, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 大片柔和边缘过渡的奶灰米白圆肚皮（无硬边、无横纹）
+      if (useGrad) {
+        const bellyGrad = ctx.createRadialGradient(-1.8, -1.2, 1.5, -1.0, 0.4, 7.8);
+        bellyGrad.addColorStop(0, "#ebe6d6");
+        bellyGrad.addColorStop(0.56, "#ded8c4");
+        bellyGrad.addColorStop(0.82, "rgba(222, 216, 196, 0.72)");
+        bellyGrad.addColorStop(1, "rgba(220, 190, 75, 0)");
+        ctx.fillStyle = bellyGrad;
+      } else {
+        ctx.fillStyle = "#ded8c4";
+      }
+      ctx.beginPath();
+      ctx.ellipse(-1.0, 0.2, 7.5, 5.8, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 下腹暖米灰垂坠阴影
+      ctx.fillStyle = "rgba(148, 128, 92, 0.28)";
+      ctx.beginPath();
+      ctx.ellipse(-0.8, 4.6, 6.2, 2.1, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.lineWidth = 0.75;
+      ctx.strokeStyle = "#7a5e22";
+      traceBody();
+      ctx.stroke();
+
+      // 招牌粗壮双曲臂弯肘 + 灰褐色张指小手紧扣捧腹
+      const clutch = breathing ? -0.4 : hardLaugh ? Math.sin(time * 24) * 0.45 : Math.sin(time * 10) * 0.2;
+      // 左臂（画面左侧：圆润左肩向下外弯成胖肘，再横弯前伸至左下腹）
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-7.8, -6.9);
+      ctx.bezierCurveTo(-11.4, -3.8, -11.5, 0.6, -9.5, 2.6 + clutch * 0.4);
+      ctx.quadraticCurveTo(-7.3, 3.8 + clutch * 0.6, -4.3, 2.6 + clutch);
+      ctx.lineTo(-4.3, 0.1 + clutch);
+      ctx.quadraticCurveTo(-7.0, 0.4 + clutch * 0.4, -7.8, -0.6);
+      ctx.quadraticCurveTo(-7.0, -3.0, -6.9, -4.8);
+      ctx.closePath();
+      if (useGrad) {
+        const lg = ctx.createLinearGradient(-11, -5, -5, 3);
+        lg.addColorStop(0, "#e5ca58");
+        lg.addColorStop(0.65, "#d8b944");
+        lg.addColorStop(1, "#af8b29");
+        ctx.fillStyle = lg;
+      } else {
+        ctx.fillStyle = "#d8b944";
+      }
+      ctx.fill();
+      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = "#7a5e22";
+      ctx.stroke();
+      // 左肘内弯立体折痕
+      ctx.strokeStyle = "#8a6b24";
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(-8.1, -1.8);
+      ctx.quadraticCurveTo(-7.8, 0.0, -6.2, 0.4 + clutch * 0.4);
+      ctx.stroke();
+      ctx.restore();
+
+      // 右臂（从大驼背前侧宽肩垂下弯出粗前臂，贴合体侧弯向腹部中央）
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(6.2, -6.8);
+      ctx.bezierCurveTo(9.4, -3.2, 9.3, 1.0, 6.2, 3.1 + clutch * 0.4);
+      ctx.quadraticCurveTo(3.4, 4.3 + clutch * 0.6, 0.1, 2.4 + clutch);
+      ctx.lineTo(0.4, -0.1 + clutch);
+      ctx.quadraticCurveTo(3.8, 0.3 + clutch * 0.4, 4.3, -1.0);
+      ctx.quadraticCurveTo(4.0, -3.2, 3.4, -5.0);
+      ctx.closePath();
+      if (useGrad) {
+        const rg = ctx.createLinearGradient(0, -5, 9, 3);
+        rg.addColorStop(0, "#d4b440");
+        rg.addColorStop(0.55, "#e0c24d");
+        rg.addColorStop(1, "#a78426");
+        ctx.fillStyle = rg;
+      } else {
+        ctx.fillStyle = "#d8b944";
+      }
+      ctx.fill();
+      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = "#7a5e22";
+      ctx.stroke();
+      // 右肩腋窝与内肘折痕
+      ctx.strokeStyle = "#8a6b24";
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(3.3, -4.8);
+      ctx.quadraticCurveTo(4.3, -2.0, 3.9, -0.6 + clutch * 0.4);
+      ctx.stroke();
+      ctx.restore();
+
+      // 深灰褐色张指小手紧捂大肚子（左右指尖向中间拢紧轻触）
+      const drawClaw = (palmX, palmY, dir, fingers) => {
+        ctx.save();
+        if (useGrad) {
+          const cg = ctx.createLinearGradient(palmX - dir * 1.5, palmY - 1, palmX + dir * 2.8, palmY + 1.5);
+          cg.addColorStop(0, "#5c5245");
+          cg.addColorStop(1, "#362f26");
+          ctx.fillStyle = cg;
+          ctx.strokeStyle = cg;
+        } else {
+          ctx.fillStyle = "#4b4338";
+          ctx.strokeStyle = "#4b4338";
+        }
+        ctx.beginPath();
+        ctx.ellipse(palmX, palmY, 1.85, 1.35, dir * 0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineCap = "round";
+        ctx.lineWidth = 0.75;
+        for (const [fx, fy] of fingers) {
+          ctx.beginPath();
+          ctx.moveTo(palmX + dir * 0.7, palmY + fy * 0.25);
+          ctx.lineTo(palmX + fx, palmY + fy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+      drawClaw(-4.1, 1.45 + clutch, 1, [[1.8, -1.5], [2.7, -0.4], [2.8, 0.55], [2.1, 1.4]]);
+      drawClaw(0.8, 1.35 + clutch, -1, [[-1.7, -1.5], [-2.7, -0.45], [-2.7, 0.5], [-2.0, 1.4]]);
+
+      // 原图灵魂五官：超宽眼距斜上挑细眯眼 + 倒三角斜张深黑大嘴
+      const mouthGrow = breathing ? 0.45 : hardLaugh ? Math.abs(Math.sin(time * 20)) * 0.55 : 0.15;
+      // 左眼贴左脸颊内缘（不戳出轮廓）、右眼高额右侧细长上挑弯眯眼
+      ctx.strokeStyle = "#19130f";
+      ctx.lineCap = "round";
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(-9.4, -14.3);
+      ctx.quadraticCurveTo(-8.4, -14.5, -7.4, -13.9);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-4.8, -14.2);
+      ctx.quadraticCurveTo(-3.1, -15.4, -1.5, -14.9);
+      ctx.stroke();
+
+      // 倒三角斜张深黑大嘴
+      const traceMouth = () => {
+        ctx.beginPath();
+        ctx.moveTo(-8.6, -12.1);
+        ctx.quadraticCurveTo(-5.3, -12.7, -2.2, -13.6);
+        ctx.bezierCurveTo(-1.8, -11.5, -3.2, -8.4 - mouthGrow, -5.0, -8.2 - mouthGrow);
+        ctx.bezierCurveTo(-6.7, -8.2 - mouthGrow, -8.3, -10.5, -8.6, -12.1);
+        ctx.closePath();
+      };
+
+      ctx.save();
+      traceMouth();
+      ctx.fillStyle = "#200c0e";
+      ctx.fill();
+      ctx.clip();
+
+      if (breathing) {
+        // 喷火状态：张大嘴内发出炽热火光
+        ctx.fillStyle = "#df4110";
+        ctx.beginPath();
+        ctx.ellipse(-5.5, -10.8, 2.8, 2.2, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffea80";
+        ctx.beginPath();
+        ctx.ellipse(-5.8, -10.9, 1.5, 1.1, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // 紧贴斜上唇的亮白上牙弧
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.15;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-8.4, -12.0);
+        ctx.quadraticCurveTo(-5.4, -12.5, -2.5, -13.3);
+        ctx.stroke();
+
+        // 口腔底部的暗红舌头与洁白下牙弧
+        ctx.fillStyle = "#7d2d36";
+        ctx.beginPath();
+        ctx.ellipse(-5.1, -8.6 - mouthGrow * 0.5, 1.9, 0.95, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#ede6e6";
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(-7.2, -9.2);
+        ctx.quadraticCurveTo(-5.1, -8.1 - mouthGrow, -3.1, -9.6);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.lineWidth = 0.55;
+      ctx.strokeStyle = "#5c2824";
+      traceMouth();
+      ctx.stroke();
+
+      ctx.restore();
     },
 
     drawHDProjectiles(projectiles, camX, camY, lighting, outdoorSources, roomIndex, time) {

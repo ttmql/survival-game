@@ -106,6 +106,7 @@
       summoner,
       summonerTarget,
       weather: renderer.weather,
+      lightning: 0,
       waterJet: renderer.waterJet,
       lantern: renderer.lantern,
     };
@@ -174,6 +175,7 @@
         summonerTarget = null,
       } = frame;
       const weather = frame.weather ?? this.weather;
+      const lightning = frame.lightning ?? 0;
       const waterJet = frame.waterJet ?? this.waterJet;
       const lantern = frame.lantern ?? this.lantern;
       this.hardcore = Boolean(frame.hardcore);
@@ -181,12 +183,33 @@
       const ctx = this.ctx;
       const world = this.world;
       const seed = world.seed;
+      const camX = player.x + (player.cameraOffset?.x || 0) - CENTER_X;
+      const camY = player.y + (player.cameraOffset?.y || 0) - CENTER_Y;
+      const camCenterX = camX + CENTER_X;
+      const camCenterY = camY + CENTER_Y;
       this.roomIndex = roomIndex;
       this.portalLights = Wilds.portalLightSources(portalEffects);
       if (lantern) this.portalLights.push({ x: player.x, y: player.y, radius: 6 * TILE, strength: 0.98 });
+      if (world.lava) {
+        for (const light of world.lava.values()) {
+          if (Math.abs(light.x - camCenterX) < CENTER_X + light.radius &&
+            Math.abs(light.y - camCenterY) < CENTER_Y + light.radius) {
+            this.portalLights.push(light);
+          }
+        }
+      }
+      for (const mob of mobs || []) {
+        if (!mob.dying && mob.fireBreath?.length > 0) {
+          const progress = Math.min(1, mob.fireBreath.length / (mob.fireBreath.maxLength || 7 * TILE));
+          this.portalLights.push({
+            x: mob.x + mob.fireBreath.dx * mob.fireBreath.length * 0.5,
+            y: mob.y + mob.fireBreath.dy * mob.fireBreath.length * 0.5,
+            radius: (2.2 + 2.5 * progress) * TILE,
+            strength: 0.72,
+          });
+        }
+      }
       this.viewerRoom = roomIndex?.at(player.tileX, player.tileY) || null;
-      const camX = player.x + (player.cameraOffset?.x || 0) - CENTER_X;
-      const camY = player.y + (player.cameraOffset?.y || 0) - CENTER_Y;
       const visibleBuildings = this.prepareBuildings(placedObjects, roomIndex, player, camX, camY);
 
       this.playerScreenX = player.x - camX;
@@ -302,6 +325,7 @@
         this.drawWaterEffects(waterEffects, camX, camY);
         this.drawGoldSlash(world.goldSlash, camX, camY, displayTime);
         this.drawWaterJet(waterJet, camX, camY);
+        this.drawFireBreaths(mobs || [], camX, camY, displayTime);
       } finally {
         this.ctx = ctx;
       }
@@ -323,7 +347,7 @@
       if (!player.revival && player.terrain === TERRAIN.LAVA) {
         this.drawLavaHeatEffect(player, camX, camY, displayTime);
       }
-      this.drawWeather(weather, displayTime);
+      this.drawWeather(weather, displayTime, lightning);
       this.drawHDProjectiles(projectiles || [], camX, camY, lighting, this.outdoorSources, roomIndex, displayTime);
     }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { connectCdp, delay } from "./cdp-helper.mjs";
 
 const port = Number(process.argv[2]), url = process.argv[3];
@@ -23,6 +24,7 @@ try {
     const g=globalThis.g=wildsGame;
     g.seedInput.value="A";
     g.beginGameFromStart();
+    g.weatherSeed=null;
     g.updateSpawner=()=>{};
     g.mobs=[];
     globalThis.a=g.audio;
@@ -49,7 +51,8 @@ try {
   await waitAudio("running");
   await delay(300);
   assert.deepEqual(await evaluate("Object.values(field.bus).map(g=>Math.round(g.gain.value*100))"),[0,25,50,75]);
-  const hurt=await evaluate(`(async()=>{
+  const laughBase64 = readFileSync(new URL("../Music/nailong-laugh.mp3", import.meta.url)).toString("base64");
+  const { result: hurt, laughInfo } = await evaluate(`(async()=>{
     const result=[];
     for(const type of ["sheep","pig","cow","algorithm_chicken","small_fish","shark"]) {
       const clip=field.animalVoices[0].clip;
@@ -65,11 +68,34 @@ try {
     }
     a.playMonsterHurt({type:"zombie",x:g.player.x,y:g.player.y});
     a.playMonsterHurt({type:"nailong",x:g.player.x,y:g.player.y});
-    result.push(sounds.includes("hurt_zombie") && sounds.includes("hurt_nailong") && field.animalVoices.every(v=>v.clip.paused));
-    return result;
+    a.cue("fireBreath",{x:g.player.x,y:g.player.y});
+    result.push(sounds.includes("hurt_zombie") && sounds.includes("hurt_nailong") && sounds.includes("fireBreath") && field.animalVoices.every(v=>v.clip.paused));
+    const laughClip=field.nailongLaughVoices[0].clip;
+    field.next.delete("nailongLaugh");
+    const laughing=new Promise((resolve,reject)=>{
+      laughClip.addEventListener("playing",resolve,{once:true});
+      setTimeout(()=>reject(Error("No nailong laugh audio playback")),3000);
+    });
+    a.playNailongLaugh({type:"nailong",x:g.player.x,y:g.player.y});
+    await laughing;
+    result.push(laughClip.currentSrc.endsWith("/Music/nailong-laugh.mp3") && laughClip.volume>0 && Number.isFinite(laughClip.duration) && laughClip.duration>2.8 && laughClip.duration<=3.15);
+    field.stopNailongLaugh();
+    const bin=atob(${JSON.stringify(laughBase64)});
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+    const decoded=await a.ctx.decodeAudioData(bytes.buffer);
+    let peak=0;
+    for(let ch=0;ch<decoded.numberOfChannels;ch++){
+      const data=decoded.getChannelData(ch);
+      for(let i=0;i<data.length;i++) peak=Math.max(peak,Math.abs(data[i]));
+    }
+    return { result, laughInfo: { clipDuration: laughClip.duration, decodedDuration: decoded.duration, peak } };
   })()`);
-  assert.deepEqual(hurt,[true,true,true,true,true,true,true]);
-  await delay(450);
+  console.log("Nailong laugh audio", laughInfo);
+  assert.deepEqual(hurt,[true,true,true,true,true,true,true,true]);
+  assert(laughInfo.decodedDuration > 2.8 && laughInfo.decodedDuration <= 3.15, "Unexpected decoded duration: " + laughInfo.decodedDuration);
+  assert(laughInfo.peak > 0.05, "Nailong laugh audio is silent or too quiet: " + laughInfo.peak);
+  await delay(950);
   // Compare at the same listener position and full sliders, before music and master gain.
   const mix=await evaluate(`(async()=>{
     const levels={};
@@ -122,6 +148,8 @@ try {
   })()`);
   console.log("Cached cues, min and max sample peaks",levels);
   assert(levels[0]>=80);
+  const weatherNamesPresent=await evaluate(`["raindrop","waterDrop","roofDrop","leafRustle","frog","wetStep"].every(n=>Wilds.soundNames.includes(n))`);
+  assert.equal(weatherNamesPresent,true);
   assert.deepEqual(await evaluate(`(()=>{
     const p=g.player;
     const first=field.play("pickup",{x:p.x+100,y:p.y});
@@ -169,9 +197,11 @@ try {
   await delay(380);
   assert.equal(await evaluate('a.rainState'),"rain");
   assert.equal(await evaluate('field.outdoor.gain.value'),1);
+  assert(await evaluate('field.outdoorFilter.frequency.value>12000'));
   await evaluate('g.closedRoomAtPosition=()=>1;field.nextCheck=0;field.update(g)');
   await delay(580);
   assert(await evaluate('field.outdoor.gain.value<.4'));
+  assert(await evaluate('field.outdoorFilter.frequency.value<1500'));
   const events=await evaluate(`(()=>{
     restore();
     go(2,1);g.caves.enter();
@@ -196,6 +226,16 @@ try {
   assert.equal(events.filter(n=>n==="cageSpawn").length,2);
   await delay(250);
   assert.equal(await evaluate('a.rainVoice'),null);
+  assert.deepEqual(await evaluate(`(()=>{
+    a.updateWeather("storm");
+    a.playWindGust();
+    a.playThunder({near:true,pan:-0.4});
+    a.playThunder({near:false,pan:0.5});
+    return [a.rainState, Boolean(a.rainVoice), a.weatherVoices.size >= 3];
+  })()`),["storm",true,true]);
+  await evaluate('a.updateWeather("clear")');
+  await delay(280);
+  assert.deepEqual(await evaluate('[a.rainState, a.rainVoice, a.weatherVoices.size]'),["clear",null,0]);
   const revival=await evaluate(`(()=>{
     sounds.length=0;
     ["life_necklace","jade_shield","revival_armor","lantern"].forEach((id,i)=>{

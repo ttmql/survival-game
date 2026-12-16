@@ -4,6 +4,14 @@
 
   const { CONFIG, TERRAIN } = Wilds;
   const { MOB_TYPES, MOB_DEATH_ANIMATION_MS, CAGE_LIVE_LIMIT, CULLING_SHOTS, CULLING_SECONDS } = Wilds._game;
+  const NAILONG_FIRE_COOLDOWN = 6;
+  const NAILONG_FIRE_DURATION = 1;
+  const NAILONG_FIRE_SPREAD_DURATION = 0.6;
+  const NAILONG_FIRE_RANGE_TILES = 7;
+  const NAILONG_FIRE_TRIGGER_TILES = 10;
+  const NAILONG_FIRE_START_HALF_WIDTH = 3;
+  const NAILONG_FIRE_END_HALF_WIDTH = 14;
+  const NAILONG_FIRE_DAMAGE = 15;
 
   Object.assign(Wilds.Game.prototype, {
     applyDaylightDamage(dt) {
@@ -49,6 +57,10 @@
         blinkCooldown: 0,
         blinkRetry: 0,
         blinkFlash: 0,
+        laughCooldown: 0,
+        laughTimer: 0,
+        fireBreathCooldown: 0,
+        fireBreath: null,
         oxygen: CONFIG.OXYGEN_MAX,
         maxOxygen: CONFIG.OXYGEN_MAX,
         deepWaterEscape: false,
@@ -736,6 +748,9 @@
         mob.blinkCooldown = Math.max(0, (mob.blinkCooldown || 0) - dt);
         mob.blinkRetry = Math.max(0, (mob.blinkRetry || 0) - dt);
         mob.blinkFlash = Math.max(0, (mob.blinkFlash || 0) - dt);
+        mob.laughCooldown = Math.max(0, (mob.laughCooldown || 0) - dt);
+        mob.laughTimer = Math.max(0, (mob.laughTimer || 0) - dt);
+        mob.fireBreathCooldown = Math.max(0, (mob.fireBreathCooldown || 0) - dt);
         this.updateMobOxygen(mob, dt);
         if (mob.dying || mob.portalFrozen || (mob.beached && !this.isHardcore?.())) continue;
         const inView = this.isMobInView(mob);
@@ -768,6 +783,22 @@
           if (mob.aggro) {
             this.clearHardcoreApproach(mob);
             const tileDistance = distance / CONFIG.TILE_SIZE;
+            if (mob.type === "nailong") {
+              if (mob.laughCooldown <= 0) {
+                this.audio?.playNailongLaugh?.(mob);
+                mob.laughCooldown = 4.5 + Math.random() * 2.5;
+                mob.laughTimer = 3;
+              }
+              if (mob.fireBreath) {
+                this.updateNailongFireBreath(mob, dt);
+                continue;
+              }
+              if (mob.fireBreathCooldown <= 0 && distance <= NAILONG_FIRE_TRIGGER_TILES * CONFIG.TILE_SIZE) {
+                this.startNailongFireBreath(mob, dx, dy);
+                this.updateNailongFireBreath(mob, dt);
+                continue;
+              }
+            }
             if (mob.type === "enderman" && this.tryEndermanBlink(mob, now)) {
               continue;
             } else if (mob.type === "spider" && this.trySpiderJump(mob)) {
@@ -795,6 +826,7 @@
               }
             }
           } else {
+            if (mob.fireBreath) this.updateNailongFireBreath(mob, dt);
             if (mob.culling) this.updateCulling(mob, dt);
             if (mob.firstNightHunter && this.canMonsterAggro(mob) && !mob.culling && mob.cullingCooldown <= 0) {
               this.clearHardcoreApproach(mob);
@@ -954,9 +986,87 @@
       }
     },
 
+    startNailongFireBreath(mob, dx, dy) {
+      const length = Math.hypot(dx, dy);
+      const ux = length > 1e-6 ? dx / length : 0;
+      const uy = length > 1e-6 ? dy / length : 1;
+      mob.fireBreath = {
+        dx: ux,
+        dy: uy,
+        elapsed: 0,
+        duration: NAILONG_FIRE_DURATION,
+        spreadDuration: NAILONG_FIRE_SPREAD_DURATION,
+        maxLength: NAILONG_FIRE_RANGE_TILES * CONFIG.TILE_SIZE,
+        startHalfWidth: NAILONG_FIRE_START_HALF_WIDTH,
+        endHalfWidth: NAILONG_FIRE_END_HALF_WIDTH,
+        length: 0,
+        endX: mob.x,
+        endY: mob.y,
+        hitIds: new Set(),
+      };
+      mob.fireBreathCooldown = NAILONG_FIRE_COOLDOWN;
+      this.audio?.cue?.("fireBreath", mob);
+    },
+
+    updateNailongFireBreath(mob, dt) {
+      const breath = mob.fireBreath;
+      if (!breath) return;
+      breath.elapsed = Math.min(breath.duration, breath.elapsed + dt);
+      const maxLength = breath.maxLength || NAILONG_FIRE_RANGE_TILES * CONFIG.TILE_SIZE;
+      const spread = Math.min(1, breath.elapsed / (breath.spreadDuration || NAILONG_FIRE_SPREAD_DURATION));
+      const targetLength = maxLength * spread;
+      let length = 0;
+      this.withCollisionTiles(() => {
+        for (let step = 2; step <= targetLength; step += 2) {
+          const px = mob.x + breath.dx * step;
+          const py = mob.y + breath.dy * step;
+          if (this.groundAreaBlocked(px - 2, py - 2, px + 2, py + 2)) break;
+          length = step;
+        }
+      });
+      breath.length = length;
+      breath.endX = mob.x + breath.dx * length;
+      breath.endY = mob.y + breath.dy * length;
+
+      if (length > 0) {
+        const startHalf = breath.startHalfWidth ?? NAILONG_FIRE_START_HALF_WIDTH;
+        const endHalf = breath.endHalfWidth ?? NAILONG_FIRE_END_HALF_WIDTH;
+        const hitsFlame = (tx, ty, bodyRadius) => {
+          const rx = tx - mob.x;
+          const ry = ty - mob.y;
+          const proj = rx * breath.dx + ry * breath.dy;
+          if (proj < -bodyRadius || proj > length + bodyRadius) return false;
+          const clamped = Math.max(0, Math.min(length, proj));
+          const cx = mob.x + breath.dx * clamped;
+          const cy = mob.y + breath.dy * clamped;
+          const flameHalf = startHalf + (clamped / maxLength) * (endHalf - startHalf);
+          return Math.hypot(tx - cx, ty - cy) <= flameHalf + bodyRadius;
+        };
+        for (const other of this.mobs) {
+          if (other === mob || other.dying || other.health <= 0 || other.portalFrozen || breath.hitIds.has(other.id)) continue;
+          if (hitsFlame(other.x, other.y, 7)) {
+            breath.hitIds.add(other.id);
+            this.damageMob(other, NAILONG_FIRE_DAMAGE, "monster");
+            this.audio?.cue?.("scorch", other);
+          }
+        }
+        if (!this.isDead && !this.isCreative() && !this.player.portalFrozen && this.player.health > 0 &&
+            !breath.hitIds.has("player") &&
+            hitsFlame(this.player.x, this.player.y, 6)) {
+          breath.hitIds.add("player");
+          this.damagePlayer(NAILONG_FIRE_DAMAGE, { name: mob.name, type: mob.type, skill: "fire_breath" });
+          this.audio?.cue?.("burn");
+        }
+      }
+
+      if (breath.elapsed >= breath.duration - 1e-9) mob.fireBreath = null;
+    },
+
     beginMobDeath(mob, source = "player") {
       if (!mob || mob.dying || mob.portalFrozen) return;
       mob.dying = true;
+      mob.fireBreath = null;
+      mob.laughTimer = 0;
       this.audio?.cue?.(mob.monster ? "monsterDeath" : "animalDeath", mob);
       if (this.world?.depth && !this.isHardcore?.() && mob.monster && !mob.fromCage && ["player", "smite", "ignite"].includes(source)) {
         this.world.kills = (this.world.kills || 0) + 1;

@@ -274,17 +274,29 @@ try {
     dug: wildsGame.world.isDug(${digTile.tx}, ${digTile.ty}),
     terrain: wildsGame.world.terrainAt(${digTile.tx}, ${digTile.ty}),
     drops: wildsGame.drops.map((d) => ({ itemId: d.itemId, tx: d.tx, ty: d.ty })),
+    inBag: wildsGame.inventory.equipment.some((s) => s?.itemId === "dirt"),
     durability: wildsGame.inventory.equipment[0]?.durability,
     maxDurability: Wilds.ITEMS.wood_shovel.maxDurability,
   })`);
-  check("mining adjacent grass marks dug tile, drops dirt and consumes 1 shovel durability", mined.dug && mined.terrain === 1 && mined.drops.some((d) => d.itemId === "dirt") && mined.durability === mined.maxDurability - 1, JSON.stringify(mined));
+  check("mining adjacent grass marks dug tile, drops dirt and consumes 1 shovel durability", mined.dug && mined.terrain === 1 && (mined.drops.some((d) => d.itemId === "dirt") || mined.inBag) && mined.durability === mined.maxDurability - 1, JSON.stringify(mined));
 
-  await evaluate(`wildsGame.player.x = (${digTile.tx + 3} + 0.5) * 20; wildsGame.player.y = (${digTile.ty} + 0.5) * 20; wildsGame.lastPlayerSafe = { x: wildsGame.player.x, y: wildsGame.player.y }; true`);
-  for (let i = 0; i < 12; i += 1) {
-    if (await evaluate("wildsGame.drops.some((d) => d.itemId === 'dirt' && d.armed)")) break;
-    await delay(60);
-  }
-  await evaluate(`wildsGame.player.x = (${digTile.tx} + 0.5) * 20; wildsGame.player.y = (${digTile.ty} + 0.5) * 20; wildsGame.lastPlayerSafe = { x: wildsGame.player.x, y: wildsGame.player.y }; true`);
+  await evaluate(`(() => {
+    const g = window.wildsGame;
+    g.drops = [];
+    for (let i = 1; i < g.inventory.equipment.length; i += 1) g.inventory.equipment[i] = null;
+    g.inventory.backpack.fill(null);
+    g.renderInventory();
+    g.player.x = (${digTile.tx + 2} + 0.5) * 20;
+    g.player.y = (${digTile.ty} + 0.5) * 20;
+    g.lastPlayerSafe = { x: g.player.x, y: g.player.y };
+    g.spawnDrop("dirt", 1, ${digTile.tx}, ${digTile.ty});
+    return true;
+  })()`);
+  await delay(150);
+  const farDrop = await evaluate(`({ count: wildsGame.drops.length, attracting: wildsGame.drops[0]?.attracting, inBag: wildsGame.inventory.equipment.some((s) => s?.itemId === "dirt") })`);
+  assert(farDrop.count === 1 && !farDrop.attracting && !farDrop.inBag, JSON.stringify(farDrop));
+
+  await evaluate(`wildsGame.player.x = (${digTile.tx + 1} + 0.5) * 20; wildsGame.player.y = (${digTile.ty} + 0.5) * 20; wildsGame.lastPlayerSafe = { x: wildsGame.player.x, y: wildsGame.player.y }; true`);
   let picked = await evaluate(STATE_EXPRESSION);
   let dirtIdx = picked.equipment.findIndex((s) => s?.itemId === "dirt");
   for (let i = 0; i < 15 && dirtIdx < 0; i += 1) {

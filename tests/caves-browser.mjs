@@ -45,16 +45,42 @@ try {
     const S=Wilds.CONFIG.TILE_SIZE;
     const press=code=>document.dispatchEvent(new KeyboardEvent("keydown",{code}));
     const slot=(index,itemId)=>g.inventory.setSlot("equipment",index,{itemId,count:1,durability:Wilds.ITEMS[itemId].maxDurability});
-    slot(0,"water_gun");slot(1,"gold_pickaxe");slot(2,"lantern");g.inventory.swap({area:"equipment",index:2},{area:"accessories",index:0});
+    slot(0,"water_gun");slot(1,"gold_pickaxe");
     g.renderInventory();
     g.pointerInside=true;
     const box=g.canvas.getBoundingClientRect();
-    let hit=false;
+    let hit=false, lavaLit=false, litLuma=0, darkLuma=0;
+    const renderOnce=()=>g.renderer.render({
+      player:g.player,time:0,lighting:g.sceneLighting(),drops:g.drops,target:null,
+      placedObjects:g.placedObjectTiles,mobs:g.mobs,projectiles:g.projectiles,
+      roomIndex:g.getRoomIndex(),lantern:g.hasLantern(),weather:g.weatherAt(),
+    });
     for(const l of w.lava.values()) {
       const x=Math.floor(l.x/S),y=Math.floor(l.y/S);
       const dir=[1,-1].find(dx=>w.terrainAt(x-dx,y)===Wilds.TERRAIN.ROCK);
-      if(!dir) continue;
+      const adj=[[0,-1],[0,1],[-1,0],[1,0]].map(([dx,dy])=>[x+dx,y+dy]).find(([tx,ty])=>
+        (tx!==x-dir || ty!==y) && w.terrainAt(tx,ty)===Wilds.TERRAIN.ROCK &&
+        w.featureAt(tx,ty)===Wilds.FEATURE.NONE && !w.entranceAt?.(tx,ty)
+      );
+      if(!dir || !adj) continue;
       move({tx:x-dir,ty:y});
+      g.player.tileX=x-dir; g.player.tileY=y;
+      renderOnce();
+      lavaLit=g.renderer.portalLights.some(pt=>pt.strength===0.85 && pt.radius===80);
+      const sx=Math.round((adj[0]+0.5)*S-(g.player.x-240));
+      const sy=Math.round((adj[1]+0.5)*S-(g.player.y-150));
+      const p1=g.renderer.ctx.getImageData(sx,sy,1,1).data;
+      litLuma=p1[0]+p1[1]+p1[2];
+      const savedLava=[...w.lava.entries()];
+      w.lava.clear();
+      renderOnce();
+      const p2=g.renderer.ctx.getImageData(sx,sy,1,1).data;
+      darkLuma=p2[0]+p2[1]+p2[2];
+      for(const [k,v] of savedLava) w.lava.set(k,v);
+      renderOnce();
+
+      slot(2,"lantern");g.inventory.swap({area:"equipment",index:2},{area:"accessories",index:0});
+      g.renderInventory();
       g.pointerClientX=box.left+box.width/2+dir*60;
       g.pointerClientY=box.top+box.height/2;
       press("Digit1");
@@ -62,12 +88,14 @@ try {
       break;
     }
     press("Digit2");
-    const stats=[hit,g.inventory.equipment[0].durability,g.holyGunRemaining(g.inventory.equipment[1]),g.hasLantern()];
+    const stats=[hit,g.inventory.equipment[0].durability,g.holyGunRemaining(g.inventory.equipment[1]),g.hasLantern(),lavaLit,litLuma,darkLuma];
     move(wildsGame.world.entrance);
     g.setGameMode("creative");
     return stats;
   })()`);
-  assert.deepEqual(result,[true,99,10,true]);
+  console.log("Cave lava check stats",result);
+  assert.deepEqual(result.slice(0,5),[true,99,10,true,true]);
+  assert.ok(result[5]-result[6]>40, `Expected lava light to brighten adjacent rock: lit=${result[5]}, dark=${result[6]}`);
   await delay(150);
   await run("jump();move(wildsGame.world.entrance);jump();move(wildsGame.world.entrance);jump()");
   assert.equal(await run("wildsGame.world===surface && wildsGame.player.tileX===entry.tx && wildsGame.player.tileY===entry.ty"),true);

@@ -544,6 +544,9 @@
       this.delayWet = null;
       this.compressor = null;
       this.noiseBuffer = null;
+      this.rainBuffer = null;
+      this.weatherVoices = new Set();
+      this.nextGust = 0;
       this.scene = null;
       this.sceneToken = 0;
       this.started = false;
@@ -552,6 +555,8 @@
       this.timer = 0;
       this.animalHurtCount = 0;
       this.animalHurtUrl = "Music/chicken.wav";
+      this.nailongLaughCount = 0;
+      this.nailongLaughUrl = "Music/nailong-laugh.mp3";
       this.monsterHurtCount = 0;
       this.playerHurtCount = 0;
       this.actionSounds = {
@@ -594,6 +599,7 @@
 
           this.field = new Wilds.Soundscape(this.ctx, this.master, this.volumes);
           this.field.prepareAnimalHurt(this.animalHurtUrl, this.master);
+          this.field.prepareNailongLaugh(this.nailongLaughUrl, this.master);
           const { music, action, combat } = this.field.bus;
           this.combatGain = combat;
           this.musicFilter = this.ctx.createBiquadFilter();
@@ -685,39 +691,255 @@
       this.musicGain.gain.setTargetAtTime(this.musicLevel, now + 0.15, 0.12);
     }
 
+    getRainBuffer() {
+      if (this.rainBuffer || !this.ctx) return this.rainBuffer;
+      const sampleRate = this.ctx.sampleRate;
+      const duration = 3;
+      const length = Math.max(1, Math.floor(sampleRate * duration));
+      const buffer = this.ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, low = 0;
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.950 * b2 + white * 0.048;
+        const pink = b0 + b1 + b2 + white * 0.14;
+        low += 0.09 * (white - low);
+        data[i] = Math.max(-1, Math.min(1, pink * 0.65 + white * 0.1 + low * 0.18));
+      }
+      // Seamless loop cross-fade at both ends.
+      const fade = Math.min(Math.floor(length * 0.1), Math.floor(sampleRate * 0.06));
+      for (let i = 0; i < fade; i += 1) {
+        const t = i / fade;
+        const tailIdx = length - fade + i;
+        const mixed = data[tailIdx] * (1 - t) + data[i] * t;
+        data[i] = mixed;
+        data[tailIdx] = data[tailIdx] * t + data[i] * (1 - t);
+      }
+      this.rainBuffer = buffer;
+      return buffer;
+    }
+
+    registerWeatherVoice(nodes, sources, masterGain) {
+      const voice = {
+        nodes,
+        sources,
+        stopped: false,
+        cleanup: () => {
+          if (voice.cleaned) return;
+          voice.cleaned = true;
+          this.weatherVoices.delete(voice);
+          for (const node of nodes) {
+            try { node.disconnect(); } catch {}
+          }
+        },
+        fadeStop: (when = this.ctx.currentTime) => {
+          if (voice.stopped) return;
+          voice.stopped = true;
+          try {
+            masterGain.gain.cancelScheduledValues(when);
+            masterGain.gain.setTargetAtTime(0.0001, when, 0.04);
+          } catch {}
+          for (const src of sources) {
+            try { src.stop(when + 0.14); } catch {}
+          }
+        },
+      };
+      this.weatherVoices.add(voice);
+      const lastSrc = sources[sources.length - 1];
+      lastSrc.onended = () => voice.cleanup();
+      return voice;
+    }
+
+    playWindGust() {
+      if (!this.ctx || !this.field?.outdoor || this.muted) return null;
+      const buffer = this.getRainBuffer();
+      if (!buffer) return null;
+      const now = this.ctx.currentTime;
+      const duration = 2.6 + Math.random() * 1.4;
+      const peakFreq = 820 + Math.random() * 300;
+      const peakGain = 0.055 + Math.random() * 0.02;
+      const dir = Math.random() < 0.5 ? -1 : 1;
+
+      const src = this.ctx.createBufferSource();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      const panner = this.ctx.createStereoPanner?.() || null;
+
+      src.buffer = buffer;
+      src.loop = true;
+      src.playbackRate.value = 0.85 + Math.random() * 0.3;
+      filter.type = "bandpass";
+      filter.Q.value = 3.2;
+      filter.frequency.setValueAtTime(260, now);
+      filter.frequency.exponentialRampToValueAtTime(peakFreq, now + duration * 0.42);
+      filter.frequency.exponentialRampToValueAtTime(210, now + duration);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peakGain, now + duration * 0.36);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      const nodes = [src, filter, gain];
+      src.connect(filter);
+      filter.connect(gain);
+      if (panner) {
+        panner.pan.setValueAtTime(dir * 0.78, now);
+        panner.pan.linearRampToValueAtTime(-dir * 0.78, now + duration);
+        gain.connect(panner);
+        panner.connect(this.field.outdoor);
+        nodes.push(panner);
+      } else {
+        gain.connect(this.field.outdoor);
+      }
+
+      const voice = this.registerWeatherVoice(nodes, [src], gain);
+      src.start(now, Math.random() * 2);
+      src.stop(now + duration + 0.04);
+      return voice;
+    }
+
+    playThunder({ near = false, pan = 0 } = {}) {
+      if (!this.ctx || !this.field?.outdoor || this.muted || !this.noiseBuffer) return null;
+      const now = this.ctx.currentTime;
+      const masterGain = this.ctx.createGain();
+      masterGain.gain.setValueAtTime(1, now);
+      const panner = this.ctx.createStereoPanner?.() || null;
+      const clampedPan = Math.max(-0.92, Math.min(0.92, Number.isFinite(pan) ? pan : 0));
+      const nodes = [masterGain];
+      const sources = [];
+      if (panner) {
+        panner.pan.setValueAtTime(clampedPan, now);
+        masterGain.connect(panner);
+        panner.connect(this.field.outdoor);
+        nodes.push(panner);
+      } else {
+        masterGain.connect(this.field.outdoor);
+      }
+
+      if (near) {
+        const crackSrc = this.ctx.createBufferSource();
+        const crackFilter = this.ctx.createBiquadFilter();
+        const crackGain = this.ctx.createGain();
+        crackSrc.buffer = this.noiseBuffer;
+        crackSrc.loop = true;
+        crackFilter.type = "bandpass";
+        crackFilter.Q.value = 1.6;
+        crackFilter.frequency.setValueAtTime(1750, now);
+        crackFilter.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+        crackGain.gain.setValueAtTime(0.001, now);
+        crackGain.gain.linearRampToValueAtTime(0.42, now + 0.015);
+        crackGain.gain.exponentialRampToValueAtTime(0.11, now + 0.07);
+        crackGain.gain.linearRampToValueAtTime(0.28, now + 0.088);
+        crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+        crackSrc.connect(crackFilter);
+        crackFilter.connect(crackGain);
+        crackGain.connect(masterGain);
+        nodes.push(crackSrc, crackFilter, crackGain);
+        sources.push(crackSrc);
+        crackSrc.start(now);
+        crackSrc.stop(now + 0.36);
+      }
+
+      const rumbleSrc = this.ctx.createBufferSource();
+      const rumbleLow = this.ctx.createBiquadFilter();
+      const rumbleGain = this.ctx.createGain();
+      const rumbleDur = near ? 3.5 : 3.8;
+      rumbleSrc.buffer = this.noiseBuffer;
+      rumbleSrc.loop = true;
+      rumbleSrc.playbackRate.value = near ? 0.42 : 0.36;
+      rumbleLow.type = "lowpass";
+      rumbleLow.frequency.setValueAtTime(near ? 380 : 220, now);
+      rumbleLow.frequency.exponentialRampToValueAtTime(near ? 56 : 52, now + rumbleDur - 0.25);
+
+      rumbleGain.gain.setValueAtTime(0.001, now);
+      if (near) {
+        rumbleGain.gain.linearRampToValueAtTime(0.78, now + 0.06);
+        rumbleGain.gain.exponentialRampToValueAtTime(0.26, now + 0.52);
+        rumbleGain.gain.linearRampToValueAtTime(0.42, now + 0.85);
+        rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + rumbleDur);
+      } else {
+        rumbleGain.gain.linearRampToValueAtTime(0.48, now + 0.35);
+        rumbleGain.gain.linearRampToValueAtTime(0.30, now + 1.4);
+        rumbleGain.gain.linearRampToValueAtTime(0.38, now + 1.9);
+        rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + rumbleDur);
+      }
+      rumbleSrc.connect(rumbleLow);
+      rumbleLow.connect(rumbleGain);
+      rumbleGain.connect(masterGain);
+      nodes.push(rumbleSrc, rumbleLow, rumbleGain);
+      sources.push(rumbleSrc);
+      rumbleSrc.start(now);
+      rumbleSrc.stop(now + rumbleDur + 0.05);
+
+      return this.registerWeatherVoice(nodes, sources, masterGain);
+    }
+
     updateWeather(weather) {
-      if(!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
-      const now=this.ctx.currentTime, storm=weather==="storm";
-      if(weather!==this.rainState) {
-        this.rainState=weather;
-        if(this.thunder) {this.thunder.stop();this.thunder=null;}
-        if(this.rainVoice) {
-          this.rainVoice.gain.gain.setTargetAtTime(0,now,.08);
-          this.rainVoice.src.stop(now+.4);
-          this.rainVoice=null;
+      if (!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+      const now = this.ctx.currentTime, storm = weather === "storm";
+      if (weather !== this.rainState) {
+        this.rainState = weather;
+        for (const voice of [...this.weatherVoices]) voice.fadeStop(now);
+        if (this.rainVoice) {
+          const old = this.rainVoice;
+          this.rainVoice = null;
+          old.fadeGain.gain.cancelScheduledValues(now);
+          old.fadeGain.gain.setTargetAtTime(0, now, 0.08);
+          try { old.src.stop(now + 0.35); } catch {}
+          try { old.lfo.stop(now + 0.35); } catch {}
         }
-        if(weather==="rain" || storm) {
-          const src=this.ctx.createBufferSource(), filter=this.ctx.createBiquadFilter(), gain=this.ctx.createGain();
-          src.buffer=this.noiseBuffer;src.loop=true;
-          filter.type="lowpass";filter.frequency.value=storm?3100:2100;
-          gain.gain.value=0;gain.gain.setTargetAtTime(storm ? 0.085 : 0.02,now,.3);
-          src.connect(filter);filter.connect(gain);gain.connect(this.field.outdoor);
-          src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect();};
-          src.start();this.rainVoice={src,gain};
-          this.nextThunder=now+4+Math.random()*12;
+        if (weather === "rain" || storm) {
+          const rainBuffer = this.getRainBuffer() || this.noiseBuffer;
+          const src = this.ctx.createBufferSource();
+          const highpass = this.ctx.createBiquadFilter();
+          const filter = this.ctx.createBiquadFilter();
+          const lfoGain = this.ctx.createGain();
+          const fadeGain = this.ctx.createGain();
+          const lfo = this.ctx.createOscillator();
+          const lfoFreq = this.ctx.createGain();
+          const lfoAmp = this.ctx.createGain();
+
+          src.buffer = rainBuffer;
+          src.loop = true;
+          highpass.type = "highpass";
+          highpass.frequency.value = storm ? 240 : 320;
+          filter.type = "lowpass";
+          filter.frequency.value = storm ? 3800 : 2400;
+          lfoGain.gain.value = storm ? 0.105 : 0.032;
+          fadeGain.gain.value = 0;
+          fadeGain.gain.setTargetAtTime(1, now, 0.3);
+
+          lfo.type = "sine";
+          lfo.frequency.value = storm ? 0.19 : 0.11;
+          lfoFreq.gain.value = storm ? 1100 : 550;
+          lfoAmp.gain.value = storm ? 0.025 : 0.008;
+
+          lfo.connect(lfoFreq);
+          lfoFreq.connect(filter.frequency);
+          lfo.connect(lfoAmp);
+          lfoAmp.connect(lfoGain.gain);
+
+          src.connect(highpass);
+          highpass.connect(filter);
+          filter.connect(lfoGain);
+          lfoGain.connect(fadeGain);
+          fadeGain.connect(this.field.outdoor);
+
+          src.onended = () => {
+            for (const node of [src, highpass, filter, lfoGain, fadeGain, lfo, lfoFreq, lfoAmp]) {
+              try { node.disconnect(); } catch {}
+            }
+          };
+          src.start(now);
+          lfo.start(now);
+          this.rainVoice = { src, gain: lfoGain, fadeGain, lfo };
+          this.nextGust = now + 2.5 + Math.random() * 4;
         }
       }
-      if(storm && now>=this.nextThunder) {
-        this.nextThunder=now+9+Math.random()*24;
-        const src=this.ctx.createBufferSource(), low=this.ctx.createBiquadFilter(), gain=this.ctx.createGain();
-        src.buffer=this.noiseBuffer;src.loop=true;src.playbackRate.value=.45;
-        low.type="lowpass";low.frequency.setValueAtTime(330,now);low.frequency.exponentialRampToValueAtTime(65,now+2);
-        gain.gain.setValueAtTime(.001,now);gain.gain.linearRampToValueAtTime(.85,now+.11);
-        gain.gain.exponentialRampToValueAtTime(.001,now+3);
-        src.connect(low);low.connect(gain);gain.connect(this.field.outdoor);
-        this.thunder=src;
-        src.onended=()=>{src.disconnect();low.disconnect();gain.disconnect();if(this.thunder===src)this.thunder=null;};
-        src.start();src.stop(now+3);
+      if (storm && now >= this.nextGust) {
+        this.nextGust = now + 4.5 + Math.random() * 5.5;
+        this.playWindGust();
       }
     }
 
@@ -1532,6 +1754,11 @@
     playMonsterHurt(mob) {
       this.monsterHurtCount++;
       this.cue("hurt_" + mob.type, mob);
+    }
+
+    playNailongLaugh(mob) {
+      this.nailongLaughCount++;
+      if (!this.muted) this.field?.nailongLaugh(mob);
     }
 
     playPlayerHurt() {

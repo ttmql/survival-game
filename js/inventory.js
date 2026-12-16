@@ -925,6 +925,20 @@ Object.freeze({id:"recipe_raw_rice",output:"raw_rice",count:1,costs:Object.freez
       return item.maxDurability > 0 && !item.unbreakable ? 1 : MATERIAL_MAX_STACK;
     }
 
+    canAccept(itemId, amount = 1) {
+      const item = this.itemDefinition(itemId);
+      const maxStack = this.maxStackFor(itemId);
+      if (!item || maxStack <= 0 || Math.floor(Number(amount) || 0) <= 0) return false;
+      for (const area of ["equipment", "backpack"]) {
+        const slots = this.getSlots(area);
+        for (const stack of slots) {
+          if (!stack) return true;
+          if (maxStack > 1 && stack.itemId === itemId && stack.count < maxStack) return true;
+        }
+      }
+      return false;
+    }
+
     addEquipment(itemId, durability, skillReadyAt = 0) {
       const item = this.itemDefinition(itemId);
       if (!item || item.kind !== "equipment") return false;
