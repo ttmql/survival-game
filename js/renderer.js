@@ -125,6 +125,7 @@
       this.typeScratch = new Uint8Array(0);
       this.featureScratch = new Uint8Array(0);
       this.dugScratch = new Uint8Array(0);
+      this.exploredScratch = new Uint8Array(0);
       this.reduceMotion = false;
       this.blgImage = new Image();
       this.blgImage.src = "assets/blg-commemorative.png";
@@ -183,10 +184,54 @@
       const ctx = this.ctx;
       const world = this.world;
       const seed = world.seed;
-      const camX = player.x + (player.cameraOffset?.x || 0) - CENTER_X;
-      const camY = player.y + (player.cameraOffset?.y || 0) - CENTER_Y;
-      const camCenterX = camX + CENTER_X;
-      const camCenterY = camY + CENTER_Y;
+      const camCenterX = Number.isFinite(frame.camera?.x) ? frame.camera.x : player.x + (player.cameraOffset?.x || 0);
+      const camCenterY = Number.isFinite(frame.camera?.y) ? frame.camera.y : player.y + (player.cameraOffset?.y || 0);
+      const camX = camCenterX - CENTER_X;
+      const camY = camCenterY - CENTER_Y;
+
+      const firstX = Math.floor(camX / TILE) - 1;
+      const firstY = Math.floor(camY / TILE) - 1;
+      const lastX = Math.floor((camX + VIEW_W) / TILE) + 1;
+      const lastY = Math.floor((camY + VIEW_H) / TILE) + 1;
+      const cols = lastX - firstX + 1;
+      const rows = lastY - firstY + 1;
+      const cellCount = cols * rows;
+
+      this.playerScreenX = player.x - camX;
+      this.playerScreenY = player.y - camY;
+      this.cameraX = camX;
+      this.cameraY = camY;
+
+      const explored = frame.explored;
+      const hasExplored = explored
+        ? (typeof explored.hasTile === "function"
+          ? (tx, ty) => explored.hasTile(tx, ty)
+          : (tx, ty) => explored.has(`${tx},${ty}`))
+        : null;
+      let exploredTiles = null;
+      let allExplored = true;
+      if (hasExplored) {
+        if (this.exploredScratch.length < cellCount) this.exploredScratch = new Uint8Array(cellCount);
+        exploredTiles = this.exploredScratch;
+        let anyExplored = false;
+        for (let row = 0; row < rows; row += 1) {
+          const tileY = firstY + row;
+          const rowStart = row * cols;
+          for (let col = 0; col < cols; col += 1) {
+            const visible = hasExplored(firstX + col, tileY) ? 1 : 0;
+            exploredTiles[rowStart + col] = visible;
+            if (visible) anyExplored = true;
+            else allExplored = false;
+          }
+        }
+        if (!anyExplored) {
+          ctx.imageSmoothingEnabled = false;
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+          return;
+        }
+      }
+
       this.roomIndex = roomIndex;
       this.portalLights = Wilds.portalLightSources(portalEffects);
       if (lantern) this.portalLights.push({ x: player.x, y: player.y, radius: 6 * TILE, strength: 0.98 });
@@ -212,19 +257,6 @@
       this.viewerRoom = roomIndex?.at(player.tileX, player.tileY) || null;
       const visibleBuildings = this.prepareBuildings(placedObjects, roomIndex, player, camX, camY);
 
-      this.playerScreenX = player.x - camX;
-      this.playerScreenY = player.y - camY;
-      this.cameraX = camX;
-      this.cameraY = camY;
-
-      const firstX = Math.floor(camX / TILE) - 1;
-      const firstY = Math.floor(camY / TILE) - 1;
-      const lastX = Math.floor((camX + VIEW_W) / TILE) + 1;
-      const lastY = Math.floor((camY + VIEW_H) / TILE) + 1;
-      const cols = lastX - firstX + 1;
-      const rows = lastY - firstY + 1;
-      const cellCount = cols * rows;
-
       if (this.typeScratch.length < cellCount) this.typeScratch = new Uint8Array(cellCount);
       if (this.featureScratch.length < cellCount) this.featureScratch = new Uint8Array(cellCount);
       if (this.dugScratch.length < cellCount) this.dugScratch = new Uint8Array(cellCount);
@@ -239,6 +271,16 @@
         for (let col = 0; col < cols; col += 1) {
           const tileX = firstX + col;
           const index = rowStart + col;
+          if (exploredTiles && !allExplored && !exploredTiles[index] &&
+              !(col > 0 && exploredTiles[index - 1]) &&
+              !(col + 1 < cols && exploredTiles[index + 1]) &&
+              !(row > 0 && exploredTiles[index - cols]) &&
+              !(row + 1 < rows && exploredTiles[index + cols])) {
+            types[index] = TERRAIN.GRASS;
+            features[index] = FEATURE.NONE;
+            dugTiles[index] = 0;
+            continue;
+          }
           types[index] = world.terrainAt(tileX, tileY);
           features[index] = world.featureAt(tileX, tileY);
           dugTiles[index] = world.isDug(tileX, tileY) ? 1 : 0;
@@ -257,6 +299,7 @@
         const rowStart = row * cols;
 
         for (let col = 0; col < cols; col += 1) {
+          if (exploredTiles && !exploredTiles[rowStart + col]) continue;
           const tileX = firstX + col;
           const sx = Math.round(tileX * TILE - camX);
           const type = types[rowStart + col];
@@ -277,6 +320,7 @@
         const rowStart = row * cols;
 
         for (let col = 0; col < cols; col += 1) {
+          if (exploredTiles && !exploredTiles[rowStart + col]) continue;
           const feature = features[rowStart + col];
           const door = world.entranceAt?.(firstX + col, tileY);
           if (door) this.drawCaveDoor(Math.round((firstX + col) * TILE - camX), sy, door.to);
@@ -349,6 +393,41 @@
       }
       this.drawWeather(weather, displayTime, lightning);
       this.drawHDProjectiles(projectiles || [], camX, camY, lighting, this.outdoorSources, roomIndex, displayTime);
+      if (exploredTiles && !allExplored) {
+        this.drawUnexploredFog(exploredTiles, firstX, firstY, cols, rows, camX, camY);
+      }
+    }
+
+    drawUnexploredFog(exploredTiles, firstX, firstY, cols, rows, camX, camY) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.fillStyle = "#000000";
+      for (let row = 0; row < rows; row += 1) {
+        const tileY = firstY + row;
+        const sy = Math.round(tileY * TILE - camY);
+        const nextSy = Math.round((tileY + 1) * TILE - camY);
+        const tileH = nextSy - sy;
+        if (tileH <= 0 || sy >= VIEW_H || nextSy <= 0) continue;
+        const rowStart = row * cols;
+        let col = 0;
+        while (col < cols) {
+          if (exploredTiles[rowStart + col]) {
+            col += 1;
+            continue;
+          }
+          const runStart = col;
+          while (col < cols && !exploredTiles[rowStart + col]) {
+            col += 1;
+          }
+          const sx = Math.round((firstX + runStart) * TILE - camX);
+          const nextSx = Math.round((firstX + col) * TILE - camX);
+          const w = nextSx - sx;
+          if (w > 0 && sx < VIEW_W && nextSx > 0) {
+            ctx.fillRect(sx, sy, w, tileH);
+          }
+        }
+      }
+      ctx.restore();
     }
 
     prepareBuildings(source, roomIndex, player, camX, camY) {

@@ -15,6 +15,7 @@
 
   const { CONFIG, TERRAIN, FEATURE, packTile } = Wilds;
   const CHUNK_SIZE = CONFIG.CHUNK_SIZE;
+  const WORLD_GEN_VERSION = 1;
   const TARGET_OCEAN = 0.2;
   const TARGET_GRASS = 0.5;
   const TARGET_ROCK = 0.3;
@@ -224,13 +225,15 @@
     });
   }
 
-  function createWorld(rawSeed, layout = null) {
+  function createWorld(rawSeed, layout = null, options = null) {
     const seed = rawSeed >>> 0;
     const thresholds = calibrate(seed);
+    const defaultGenVersion = Math.max(1, Number(options?.genVersion) || WORLD_GEN_VERSION);
     const cache = new Map();
     const removedFeatures = new Set();
     const depthChunks = new Map();
     const dugTiles = new Set();
+    const chunkGenVersions = new Map();
     const stats = {
       generatedChunks: 0,
       cacheHits: 0,
@@ -238,7 +241,67 @@
       evictedChunks: 0,
     };
 
+    function getChunkGenVersion(cx, cy) {
+      return chunkGenVersions.get(packTile(Math.floor(cx), Math.floor(cy))) ?? defaultGenVersion;
+    }
+
+    function freezeChunkVersion(cx, cy, version = defaultGenVersion) {
+      const key = packTile(Math.floor(cx), Math.floor(cy));
+      if (!chunkGenVersions.has(key)) {
+        chunkGenVersions.set(key, Math.max(1, Number(version) || WORLD_GEN_VERSION));
+      }
+      return chunkGenVersions.get(key);
+    }
+
+    function freezeTileChunk(tx, ty, version = defaultGenVersion) {
+      const cx = Math.floor(Math.floor(tx) / CHUNK_SIZE);
+      const cy = Math.floor(Math.floor(ty) / CHUNK_SIZE);
+      return freezeChunkVersion(cx, cy, version);
+    }
+
+    function importState(state) {
+      removedFeatures.clear();
+      dugTiles.clear();
+      chunkGenVersions.clear();
+      cache.clear();
+      depthChunks.clear();
+      if (Array.isArray(state?.removedFeatures)) {
+        for (const k of state.removedFeatures) {
+          const id = Number(k);
+          if (Number.isFinite(id)) removedFeatures.add(id);
+        }
+      }
+      if (Array.isArray(state?.dugTiles)) {
+        for (const k of state.dugTiles) {
+          const id = Number(k);
+          if (Number.isFinite(id)) dugTiles.add(id);
+        }
+      }
+      if (Array.isArray(state?.chunkGenVersions)) {
+        for (const entry of state.chunkGenVersions) {
+          if (!Array.isArray(entry) || entry.length < 2) continue;
+          const id = Number(entry[0]);
+          const ver = Math.max(1, Number(entry[1]) || WORLD_GEN_VERSION);
+          if (Number.isFinite(id)) chunkGenVersions.set(id, ver);
+        }
+      }
+    }
+
+    function exportState() {
+      return {
+        genVersion: defaultGenVersion,
+        removedFeatures: [...removedFeatures],
+        dugTiles: [...dugTiles],
+        chunkGenVersions: [...chunkGenVersions.entries()],
+      };
+    }
+
+    if (options && (options.removedFeatures || options.dugTiles || options.chunkGenVersions)) {
+      importState(options);
+    }
+
     function generateChunk(cx, cy) {
+      const chunkVersion = getChunkGenVersion(cx, cy);
       const data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
       const originX = cx * CHUNK_SIZE;
       const originY = cy * CHUNK_SIZE;
@@ -252,9 +315,13 @@
             data[ly * CHUNK_SIZE + lx] = presetTerrain;
             continue;
           }
-          const oceanValue = oceanValueAt(x, y, seed);
-          const rockValue = rockValueAt(x, y, seed);
-          data[ly * CHUNK_SIZE + lx] = classify(oceanValue, rockValue, thresholds);
+          // Future world generation updates can branch here based on `chunkVersion`
+          // so previously explored chunks stay frozen at their original biome layout.
+          if (chunkVersion >= 1) {
+            const oceanValue = oceanValueAt(x, y, seed);
+            const rockValue = rockValueAt(x, y, seed);
+            data[ly * CHUNK_SIZE + lx] = classify(oceanValue, rockValue, thresholds);
+          }
         }
       }
 
@@ -350,6 +417,7 @@
     }
 
     function removeFeatureAt(tx, ty) {
+      freezeTileChunk(tx, ty);
       removedFeatures.add(packTile(Math.floor(tx), Math.floor(ty)));
     }
 
@@ -358,6 +426,7 @@
     }
 
     function markDug(tx, ty) {
+      freezeTileChunk(tx, ty);
       dugTiles.add(packTile(Math.floor(tx), Math.floor(ty)));
     }
 
@@ -576,6 +645,7 @@
 
     return Object.freeze({
       seed,
+      genVersion: defaultGenVersion,
       thresholds,
       terrainAt,
       waterDepthAt,
@@ -583,6 +653,11 @@
       removeFeatureAt,
       isDug,
       markDug,
+      getChunkGenVersion,
+      freezeChunkVersion,
+      freezeTileChunk,
+      exportState,
+      importState,
       oceanValueAt: (x, y) => oceanValueAt(x, y, seed),
       rockValueAt: (x, y) => rockValueAt(x, y, seed),
       findSpawn,
@@ -593,6 +668,7 @@
 
   globalThis.Wilds = Object.assign(globalThis.Wilds || {}, {
     World: Object.freeze({
+      GEN_VERSION: WORLD_GEN_VERSION,
       createWorld,
       hash2,
       noise2,

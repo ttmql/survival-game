@@ -2,7 +2,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { loadScripts } from './load-game.mjs';
 const context=vm.createContext({console,performance,Math,document:{readyState:'loading',addEventListener(){}}});
-const W=loadScripts(context,['config','buildings','time','world','inventory','player','caves','game']);
+const W=loadScripts(context,['config','buildings','time','world','inventory','player','caves','summoner','game']);
 const Game=W.Game;
 function game(){
   const g=Object.create(Game.prototype);
@@ -307,7 +307,7 @@ test('survival caps animals at 10 while hardcore doubles surface caps, sets cave
     assert.equal(cageGame.mobs.filter(m=>m.fromCage===cage.id).length,expected.cage,`${mode} cage cap`);
   }
 });
-test('hardcore makes land animals, aquatic animals and monsters within 25 tiles approach player without premature aggro',()=>{
+test('hardcore makes land animals, aquatic animals and monsters immediately approach player on spawn without premature aggro',()=>{
   const setup=(mode,{terrain=(tx)=>W.TERRAIN.GRASS,waterDepth=()=>0,depth=0,feature=()=>W.FEATURE.NONE}={})=>{
     const g=game();
     delete g.wanderMob;
@@ -359,19 +359,41 @@ test('hardcore makes land animals, aquatic animals and monsters within 25 tiles 
   boundaryGame.updateMobs(0.1,1000);
   assert.equal(at25.approachingPlayer,true,'at exact 25 tiles enters approach mode');
 
-  for(const outsideTiles of [26,30]){
-    const farGame=setup('hardcore');
-    const farMob=farGame.spawnMob('sheep',outsideTiles,0);
-    farGame.updateMobs(0.1,1000);
-    assert.equal(farMob.approachingPlayer,false,`${outsideTiles} tiles (> 25) does not enter approach mode`);
+  for(const distTiles of [30,45,49]){
+    for(const type of ['sheep','pig','cow','algorithm_chicken','zombie','savage_archer','spider','nailong','dark_lucian']){
+      const farGame=setup('hardcore');
+      const mob=farGame.spawnMob(type,distTiles,0);
+      const startDist=Math.hypot(mob.x-farGame.player.x,mob.y-farGame.player.y);
+      for(let i=0;i<10;i++)farGame.updateMobs(0.1,1000+i*100);
+      assert.equal(mob.aggro,false,`hardcore ${type} at ${distTiles} tiles outside view does not aggro yet`);
+      assert.equal(mob.approachingPlayer,true,`hardcore ${type} at ${distTiles} tiles immediately approaches player`);
+      assert.ok(Math.hypot(mob.x-farGame.player.x,mob.y-farGame.player.y)<startDist,`hardcore ${type} at ${distTiles} tiles moves closer`);
+    }
+    for(const aquaticType of ['small_fish','shark']){
+      const farWaterGame=setup('hardcore',{terrain:(tx)=>tx<=1?W.TERRAIN.GRASS:W.TERRAIN.OCEAN,waterDepth:(tx)=>tx<=1?0:tx===2?1:2});
+      const fishMob=farWaterGame.spawnMob(aquaticType,distTiles,0);
+      const startX=fishMob.x;
+      for(let i=0;i<10;i++)farWaterGame.updateMobs(0.1,1000+i*100);
+      assert.equal(fishMob.aggro,false,`hardcore ${aquaticType} at ${distTiles} tiles outside view stays unaggroed`);
+      assert.equal(fishMob.approachingPlayer,true,`hardcore ${aquaticType} at ${distTiles} tiles immediately approaches player`);
+      assert.ok(fishMob.x<startX,`hardcore ${aquaticType} at ${distTiles} tiles swims toward player`);
+    }
+    const farEndermanGame=setup('hardcore',{terrain:()=>W.TERRAIN.ROCK,depth:1});
+    const farEnderman=farEndermanGame.spawnMob('enderman',distTiles,0);
+    const eStart=Math.hypot(farEnderman.x-farEndermanGame.player.x,farEnderman.y-farEndermanGame.player.y);
+    for(let i=0;i<10;i++)farEndermanGame.updateMobs(0.1,1000+i*100);
+    assert.equal(farEnderman.aggro,false);
+    assert.equal(farEnderman.provoked,false);
+    assert.equal(farEnderman.approachingPlayer,true,`hardcore cave enderman at ${distTiles} tiles immediately approaches player`);
+    assert.ok(Math.hypot(farEnderman.x-farEndermanGame.player.x,farEnderman.y-farEndermanGame.player.y)<eStart);
   }
 
   const normalGame=setup('survival');
-  for(const type of ['sheep','zombie']){
+  for(const [type,tx] of [['sheep',20],['zombie',20],['zombie',40],['savage_archer',40]]){
     normalGame.mobs=[];
-    const mob=normalGame.spawnMob(type,20,0);
+    const mob=normalGame.spawnMob(type,tx,0);
     normalGame.updateMobs(0.1,1000);
-    assert.equal(mob.approachingPlayer,false,`survival ${type} does not enter approach mode`);
+    assert.equal(mob.approachingPlayer,false,`survival ${type} at ${tx} tiles does not enter approach mode`);
   }
 
   const detourGame=setup('hardcore',{feature:(tx,ty)=>(tx===19&&Math.abs(ty)<=1)?W.FEATURE.TREE:W.FEATURE.NONE});
@@ -460,5 +482,182 @@ test('drops magnetize and auto-collect within 1 tile while respecting bag space,
   for(let k=1;k<=6 && tg.drops.length;k++) tg.collectNearbyDrops(1600+k*50,0.05);
   assert.equal(tg.drops.length,0);
   assert.equal(tg.inventory.countItem('rock'),1);
+});
+
+test('KeyY toggles free camera where arrow keys pan camera, WASD moves player, and Y re-locks',()=>{
+  const g=game();
+  g.started=true;g.cameraLocked=true;g.freeCamera=null;
+  g.explored=new W.ExploredChunks();
+  g.exploredRadius=2;
+  g.revealExplored(0,0);
+  g.audio={cue(){}};
+  g.keys=new Set();
+  g.viewport={classList:{toggle(){}}};
+  g.canvas={getBoundingClientRect:()=>({left:0,top:0,right:960,bottom:600,width:960,height:600})};
+
+  assert.equal(g.fixedKeyAction('KeyY'),'视野跟随');
+  g.updateSkillBindings();
+  assert.equal(g.skillBindings.get('KeyY'),undefined);
+
+  // Unlock camera with Y and confirm player movement no longer moves camera center.
+  g.toggleCameraLock();
+  assert.equal(g.cameraLocked,false);
+  assert.deepEqual({...g.freeCamera},{x:10,y:10});
+  g.player.x=70;g.player.y=50;
+  assert.deepEqual({...g.getCameraCenter()},{x:10,y:10});
+
+  // No keys held does not pan camera.
+  g.updateFreeCamera(0.5);
+  assert.deepEqual({...g.freeCamera},{x:10,y:10});
+
+  // Arrow keys pan camera in all four directions + diagonals without moving player.
+  g.keys=new Set(['ArrowLeft']);
+  assert.deepEqual({...g.readInput()},{x:0,y:0,sprint:false});
+  assert.deepEqual({...g.getFreeCameraMoveVector()},{x:-1,y:0});
+  g.updateFreeCamera(0.5);
+  assert.ok(g.freeCamera.x<10);
+
+  g.keys=new Set(['ArrowRight']);
+  assert.deepEqual({...g.readInput()},{x:0,y:0,sprint:false});
+  const beforeRight=g.freeCamera.x;
+  g.updateFreeCamera(0.5);
+  assert.ok(g.freeCamera.x>beforeRight);
+
+  g.keys=new Set(['ArrowUp']);
+  assert.deepEqual({...g.readInput()},{x:0,y:0,sprint:false});
+  const beforeUp=g.freeCamera.y;
+  g.updateFreeCamera(0.5);
+  assert.ok(g.freeCamera.y<beforeUp);
+
+  g.keys=new Set(['ArrowDown']);
+  assert.deepEqual({...g.readInput()},{x:0,y:0,sprint:false});
+  const beforeDown=g.freeCamera.y;
+  g.updateFreeCamera(0.5);
+  assert.ok(g.freeCamera.y>beforeDown);
+
+  const beforeDiag={...g.freeCamera};
+  g.keys=new Set(['ArrowRight','ArrowDown']);
+  const vDiag=g.getFreeCameraMoveVector();
+  assert.ok(vDiag.x>0 && vDiag.y>0);
+  assert(Math.abs(Math.hypot(vDiag.x,vDiag.y)-1)<1e-9,'diagonal vector is normalized');
+  g.updateFreeCamera(0.5);
+  assert.ok(g.freeCamera.x>beforeDiag.x && g.freeCamera.y>beforeDiag.y);
+
+  // WASD moves player without panning camera, and WASD + Arrow keys operate independently.
+  const fixedCam={...g.freeCamera};
+  g.keys=new Set(['KeyW','KeyD']);
+  assert.deepEqual({...g.readInput()},{x:1,y:-1,sprint:false});
+  g.updateFreeCamera(0.5);
+  assert.deepEqual({...g.freeCamera},fixedCam);
+
+  g.keys=new Set(['KeyA','KeyS','ArrowUp']);
+  assert.deepEqual({...g.readInput()},{x:-1,y:1,sprint:false});
+  g.updateFreeCamera(0.5);
+  assert.equal(g.freeCamera.x,fixedCam.x);
+  assert.ok(g.freeCamera.y<fixedCam.y);
+
+  // Panel open suspends arrow-key panning.
+  g.backpackOpen=true;
+  const pausedPos={...g.freeCamera};
+  g.keys=new Set(['ArrowRight']);
+  g.updateFreeCamera(0.5);
+  assert.deepEqual({...g.freeCamera},pausedPos);
+  g.backpackOpen=false;
+  g.keys.clear();
+
+  // Explored check gates interactions and teleports in free camera mode.
+  assert.equal(g.isWorldTileVisible(0,0),true);
+  assert.equal(g.isWorldTileVisible(10,0),false);
+  assert.equal(g.portalPlan(210,10,false).valid,false);
+  assert.equal(g.portalPlan(10,10,false).valid,true);
+
+  g.summoner=new W.SummonerBracelet(g);
+  g.inventory.addEquipment('summoner_bracelet');
+  g.updateSkillBindings();
+  g.summoner.select('teleport');
+  g.player.isBlockedArea=()=>false;
+  assert.equal(g.summoner.teleportPlan({x:210,y:10},false).valid,false);
+  assert.equal(g.summoner.teleportPlan({x:30,y:10},false).valid,true);
+
+  // Re-lock camera with Y restores tracking on player and lets arrow keys move player again.
+  g.toggleCameraLock();
+  assert.equal(g.cameraLocked,true);
+  assert.equal(g.freeCamera,null);
+  assert.deepEqual({...g.getCameraCenter()},{x:70,y:50});
+  assert.equal(g.isWorldTileVisible(10,0),true);
+  g.keys=new Set(['ArrowRight']);
+  assert.deepEqual({...g.readInput()},{x:1,y:0,sprint:false});
+});
+
+test('Renderer paints unexplored tiles pure black #000000 and skips terrain lookup when completely unexplored',()=>{
+  const calls=[];
+  const makeCanvas=()=>{
+    const proxy=new Proxy({
+      width:480,height:300,
+      fillStyle:'',strokeStyle:'',globalAlpha:1,globalCompositeOperation:'source-over',imageSmoothingEnabled:false,
+      fillRect(x,y,w,h){calls.push({op:'fillRect',fill:this.fillStyle,x,y,w,h});},
+      createRadialGradient(){return{addColorStop(){}};},
+      save(){},restore(){},beginPath(){},rect(){},clip(){},translate(){},scale(){},rotate(){},moveTo(){},lineTo(){},arc(){},ellipse(){},closePath(){},fill(){},stroke(){},clearRect(){},drawImage(){},fillText(){},
+    },{get:(t,p)=>(p in t?t[p]:()=>{}),set:(t,p,v)=>{t[p]=v;return true;}});
+    return {width:480,height:300,getContext:()=>proxy};
+  };
+  const rCtx=vm.createContext({
+    console,Math,performance,Path2D:class{},
+    Image:class{},
+    window:{matchMedia:null},
+    document:{readyState:'loading',addEventListener(){},createElement:()=>makeCanvas()},
+  });
+  const RW=loadScripts(rCtx,['config','buildings','world','caves','renderer']);
+  const renderer=new RW.Renderer(makeCanvas());
+  let terrainQueries=0;
+  renderer.setWorld({
+    seed:1,depth:0,
+    terrainAt(){terrainQueries++;return RW.TERRAIN.GRASS;},
+    featureAt(){return RW.FEATURE.NONE;},
+    isDug(){return false;},
+  });
+
+  // 1. Completely unexplored view fills full screen with #000000 and skips world.terrainAt.
+  const explored=new W.ExploredChunks();
+  calls.length=0;
+  renderer.render({
+    player:{x:10,y:10,tileX:0,tileY:0,terrain:RW.TERRAIN.GRASS,facing:'down',walkPhase:0,health:100,maxHealth:100,isDiving:false},
+    camera:{x:10,y:10},
+    explored,
+    time:0,lighting:{darkness:0,warm:0},drops:[],target:null,placedObjects:new Map(),mobs:[],projectiles:[],roomIndex:null,
+  });
+  assert.equal(terrainQueries,0);
+  assert.deepEqual(calls.filter(c=>c.op==='fillRect'),[{op:'fillRect',fill:'#000000',x:0,y:0,w:480,h:300}]);
+
+  // 2. Partially explored view draws scene at explored tiles and paints #000000 fog bands on unexplored tiles.
+  explored.addTile(0,0);
+  calls.length=0;
+  terrainQueries=0;
+  renderer.render({
+    player:{x:10,y:10,tileX:0,tileY:0,terrain:RW.TERRAIN.GRASS,facing:'down',walkPhase:0,health:100,maxHealth:100,isDiving:false},
+    camera:{x:10,y:10},
+    explored,
+    time:0,lighting:{darkness:0,warm:0},drops:[],target:null,placedObjects:new Map(),mobs:[],projectiles:[],roomIndex:null,
+  });
+  const fogRects=calls.filter(c=>c.op==='fillRect'&&c.fill==='#000000');
+  assert.ok(terrainQueries>0 && terrainQueries<=5,'only explored tile and its 4 neighbours queried');
+  assert.ok(fogRects.length>0,'draws #000000 fog over unexplored tiles');
+  // Explored tile (0,0) occupies [230..250, 140..160] when camera=(10,10); fog rects must not cover (235,145).
+  assert.equal(fogRects.some(r=>235>=r.x && 235<r.x+r.w && 145>=r.y && 145<r.y+r.h),false);
+  // Far unexplored corner tile inside screen (e.g. (20,20)) must be covered by #000000 fog.
+  assert.equal(fogRects.some(r=>20>=r.x && 20<r.x+r.w && 20>=r.y && 20<r.y+r.h),true);
+
+  // 3. Fully explored view skips drawUnexploredFog.
+  for(let ty=-10;ty<=10;ty++)for(let tx=-15;tx<=15;tx++)explored.addTile(tx,ty);
+  let fogCalled=false;
+  const origFog=renderer.drawUnexploredFog;
+  renderer.drawUnexploredFog=(...args)=>{fogCalled=true;return origFog.apply(renderer,args);};
+  renderer.render({
+    player:{x:10,y:10,tileX:0,tileY:0,terrain:RW.TERRAIN.GRASS,facing:'down',walkPhase:0,health:100,maxHealth:100,isDiving:false},
+    camera:{x:10,y:10},
+    explored,
+    time:0,lighting:{darkness:0,warm:0},drops:[],target:null,placedObjects:new Map(),mobs:[],projectiles:[],roomIndex:null,
+  });
+  assert.equal(fogCalled,false);
 });
 console.log(`${passed} creative/survival/hardcore mode checks passed`);

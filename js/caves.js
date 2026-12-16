@@ -63,6 +63,8 @@
     const ore = new Map();
     const dug = new Set();
     const lava = new Map();
+    const removedOres = new Set();
+    const quenched = new Set();
     const length = CAVE_MIN_LENGTH + int(CAVE_LENGTH_SPAN);
     const spine = [];
 
@@ -332,6 +334,14 @@
     }
 
     const terrainAt = (tx, ty) => floor.get(packTile(tx, ty)) ?? T.BEDROCK;
+    function applyQuench(k) {
+      if (!lava.delete(k)) return false;
+      floor.set(k, T.ROCK);
+      ore.set(k, F.OBSIDIAN);
+      removedOres.delete(k);
+      quenched.add(k);
+      return true;
+    }
     return {
       seed,
       depth,
@@ -347,15 +357,52 @@
       entranceAt: (tx, ty) => doors.get(key(tx, ty)),
       waterDepthAt: (tx, ty) => Number(terrainAt(tx, ty) === T.OCEAN),
       featureAt: (tx, ty) => (terrainAt(tx, ty) === T.BEDROCK ? F.BEDROCK : ore.get(packTile(tx, ty)) ?? F.NONE),
-      removeFeatureAt: (tx, ty) => ore.delete(packTile(tx, ty)),
+      removeFeatureAt(tx, ty) {
+        const k = packTile(Math.floor(tx), Math.floor(ty));
+        ore.delete(k);
+        removedOres.add(k);
+      },
       isDug: (tx, ty) => dug.has(packTile(tx, ty)),
       markDug: (tx, ty) => dug.add(packTile(tx, ty)),
       quench(tx, ty) {
-        const k = packTile(tx, ty);
-        if (!lava.delete(k)) return false;
-        floor.set(k, T.ROCK);
-        ore.set(k, F.OBSIDIAN);
-        return true;
+        return applyQuench(packTile(tx, ty));
+      },
+      exportState() {
+        return {
+          quenched: [...quenched],
+          removedOres: [...removedOres],
+          dug: [...dug],
+          kills: Number(this.kills) || 0,
+          quietUntil: Number(this.quietUntil) || 0,
+          dungeonTimer: dungeon && Number.isFinite(dungeon.timer) ? dungeon.timer : null,
+        };
+      },
+      importState(state) {
+        if (!state) return;
+        if (Array.isArray(state.quenched)) {
+          for (const raw of state.quenched) {
+            const k = Number(raw);
+            if (Number.isFinite(k)) applyQuench(k);
+          }
+        }
+        if (Array.isArray(state.removedOres)) {
+          for (const raw of state.removedOres) {
+            const k = Number(raw);
+            if (Number.isFinite(k)) {
+              ore.delete(k);
+              removedOres.add(k);
+            }
+          }
+        }
+        if (Array.isArray(state.dug)) {
+          for (const raw of state.dug) {
+            const k = Number(raw);
+            if (Number.isFinite(k)) dug.add(k);
+          }
+        }
+        if (Number(state.kills) > 0) this.kills = Number(state.kills);
+        if (Number(state.quietUntil) > 0) this.quietUntil = Number(state.quietUntil);
+        if (dungeon && Number.isFinite(state.dungeonTimer)) dungeon.timer = state.dungeonTimer;
       },
     };
   }
@@ -498,6 +545,7 @@
 
     activate(node) {
       const g=this.game, now=performance.now(), hour=g.clock.day*24+g.clock.hours;
+      g.setCameraLocked?.(true);
       g.clearPortalEffects();
       g.summoner.finishTeleport(false);
       g.summoner.bursts=[];
@@ -565,5 +613,5 @@
     }
   }
   Wilds.LevelState = LevelState;
-  Wilds.Caves = { generate, CaveTree };
+  Wilds.Caves = { generate, CaveTree, surfaceDoors };
 })();

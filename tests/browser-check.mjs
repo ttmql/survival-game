@@ -468,6 +468,209 @@ try {
   const longStarted = await evaluate(STATE_EXPRESSION);
   check("long Chinese/English/numeric seed is preserved end-to-end", longInput === longSeed && longStarted.seedCode === longSeed && longStarted.urlSeed === longSeed && Number.isFinite(longStarted.seed));
 
+  // 7. 存档大厅：退出自动保存、多份历史备份、选择性还原（含动物与怪物不变）与删除
+  async function waitUntil(expr, attempts = 60, intervalMs = 80) {
+    for (let i = 0; i < attempts; i += 1) {
+      const value = await evaluate(expr);
+      if (value) return value;
+      await delay(intervalMs);
+    }
+    return evaluate(expr);
+  }
+
+  await clickSelector("#exitGame");
+  await waitUntil("!document.getElementById('exitConfirmOverlay').hidden");
+  await clickSelector("#confirmExitGame");
+  const atLobbyStart = await waitUntil("!wildsGame.started && !document.getElementById('startScreen').hidden");
+  assert(atLobbyStart, "expected return to save lobby");
+
+  await clickSelector('input[name="gameMode"][value="survival"]');
+  await evaluate('document.getElementById("saveNameInput").value = "测试档案Alpha"; document.getElementById("seedInput").value = "SAVE-E2E-2026"; true');
+  await clickSelector("#startGameBtn");
+  const createdSaveId = await waitUntil("wildsGame.started && wildsGame.currentSaveId ? wildsGame.currentSaveId : null");
+  assert(createdSaveId, "expected createdSaveId when starting new save");
+
+  const setupInfo = await evaluate(`(() => {
+    const g = window.wildsGame;
+    g.updateSpawner = () => {};
+    g.mobSpawnTimer = 999;
+    g.weatherSeed = undefined;
+    g.mobs = [];
+    g.drops = [];
+    g.inventory.equipment.fill(null);
+    g.inventory.backpack.fill(null);
+    g.inventory.setSlot("equipment", 0, { itemId: "cooked_beef", count: 4 });
+    g.selectedSlot = { area: "equipment", index: 0 };
+    g.syncHeldStats();
+    g.renderInventory();
+    g.player.health = 83;
+    g.player.satiety = 60;
+    g.player.oxygen = 10;
+    g.clock.day = 3;
+    g.clock.setTimeOfDay(22);
+    const spots = [];
+    for (let r = 3; r <= 12 && spots.length < 2; r += 1) {
+      for (let dy = -r; dy <= r && spots.length < 2; dy += 1) {
+        for (let dx = -r; dx <= r && spots.length < 2; dx += 1) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const tx = g.player.tileX + dx;
+          const ty = g.player.tileY + dy;
+          if (g.world.waterDepthAt(tx, ty) === 0 && !g.isGroundBlockedForCreature(tx, ty)) {
+            spots.push({ tx, ty });
+          }
+        }
+      }
+    }
+    const cow = g.spawnMob("cow", spots[0].tx, spots[0].ty);
+    cow.health = 77;
+    cow.speed = 0;
+    const nailong = g.spawnMob("nailong", spots[1].tx, spots[1].ty);
+    nailong.health = 45;
+    nailong.speed = 0;
+    nailong.fireBreathCooldown = 60;
+    nailong.laughCooldown = 60;
+    return { spotsCount: spots.length, cowHealth: cow.health, nailongHealth: nailong.health };
+  })()`);
+  assert(setupInfo.spotsCount === 2, "expected 2 clear land tiles for cow & nailong");
+
+  await clickSelector("#exitGame");
+  await waitUntil("!document.getElementById('exitConfirmOverlay').hidden");
+  await clickSelector("#confirmExitGame");
+  const savedCard1 = await waitUntil(`(() => {
+    if (wildsGame.started || document.getElementById('startScreen').hidden) return null;
+    const card = document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]');
+    if (!card || !card.textContent.includes('第 3 天')) return null;
+    return {
+      name: card.querySelector('.save-card-name')?.textContent,
+      text: card.textContent,
+      restoreDisabled: card.querySelector('[data-action="restore"]')?.disabled,
+    };
+  })()`);
+  check("exit autosaves named world into lobby with day/seed and disabled restore button", Boolean(savedCard1 && savedCard1.name === "测试档案Alpha" && savedCard1.text.includes("SAVE-E2E-2026") && savedCard1.text.includes("第 3 天") && savedCard1.restoreDisabled === true), JSON.stringify(savedCard1));
+
+  await clickSelector(`.save-card[data-save-id=${JSON.stringify(createdSaveId)}] [data-action="backup"]`);
+  const afterBackup1 = await waitUntil(`(() => {
+    const card = document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]');
+    const pill = card?.querySelector('.save-backup-pill')?.textContent;
+    const restoreBtn = card?.querySelector('[data-action="restore"]');
+    if (pill !== '1 份备份' || restoreBtn?.disabled) return null;
+    return { pill, disabled: restoreBtn.disabled };
+  })()`);
+  assert(afterBackup1?.pill === "1 份备份", "expected 1 backup pill");
+
+  await clickSelector(`.save-card[data-save-id=${JSON.stringify(createdSaveId)}] [data-action="play"]`);
+  const reloaded1 = await waitUntil(`(() => {
+    const g = window.wildsGame;
+    if (!g.started || document.getElementById('startScreen').hidden === false || g.currentSaveId !== ${JSON.stringify(createdSaveId)}) return null;
+    const cow = g.mobs.find((m) => m.type === 'cow');
+    const nailong = g.mobs.find((m) => m.type === 'nailong');
+    return {
+      health: g.player.health,
+      day: g.clock.day,
+      slot0: g.inventory.equipment[0],
+      cow: cow ? { health: cow.health, type: cow.type } : null,
+      nailong: nailong ? { health: nailong.health, type: nailong.type } : null,
+      mobCount: g.mobs.length,
+    };
+  })()`);
+  check("re-entering save preserves player inventory, vitals and exact cow/nailong mobs", Boolean(reloaded1 && reloaded1.health === 83 && reloaded1.day === 3 && reloaded1.slot0?.itemId === "cooked_beef" && reloaded1.slot0?.count === 4 && reloaded1.cow?.health === 77 && reloaded1.nailong?.health === 45 && reloaded1.mobCount === 2), JSON.stringify(reloaded1));
+
+  // 修改进度后退出并创建第 2 份备份，再从备份弹窗还原第 1 份备份
+  await evaluate(`(() => {
+    const g = window.wildsGame;
+    g.updateSpawner = () => {};
+    g.mobSpawnTimer = 999;
+    g.player.health = 42;
+    g.player.satiety = 60;
+    g.clock.day = 5;
+    g.inventory.setSlot("equipment", 0, { itemId: "lollipop", count: 2 });
+    g.renderInventory();
+    const cow = g.mobs.find((m) => m.type === "cow");
+    if (cow) cow.health = 21;
+    g.mobs = g.mobs.filter((m) => m.type !== "nailong");
+    return true;
+  })()`);
+  await clickSelector("#exitGame");
+  await waitUntil("!document.getElementById('exitConfirmOverlay').hidden");
+  await clickSelector("#confirmExitGame");
+  const savedCard2 = await waitUntil(`(() => {
+    if (wildsGame.started || document.getElementById('startScreen').hidden) return null;
+    const card = document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]');
+    if (!card || !card.textContent.includes('第 5 天')) return null;
+    return { text: card.textContent };
+  })()`);
+  assert(savedCard2, "expected card updated to day 5 after second exit");
+
+  await clickSelector(`.save-card[data-save-id=${JSON.stringify(createdSaveId)}] [data-action="backup"]`);
+  const afterBackup2 = await waitUntil(`(() => {
+    const card = document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]');
+    const pill = card?.querySelector('.save-backup-pill')?.textContent;
+    return pill === '2 份备份' ? pill : null;
+  })()`);
+  assert(afterBackup2 === "2 份备份", "expected 2 backups pill");
+
+  await clickSelector(`.save-card[data-save-id=${JSON.stringify(createdSaveId)}] [data-action="restore"]`);
+  const modalState = await waitUntil(`(() => {
+    const modal = document.getElementById('backupModal');
+    const items = [...document.querySelectorAll('#backupList .backup-item')];
+    if (!modal || modal.hidden || items.length !== 2) return null;
+    return items.map((el) => ({
+      backupId: el.dataset.backupId,
+      title: el.querySelector('.backup-item-title strong')?.textContent,
+      meta: el.querySelector('.backup-item-meta')?.textContent,
+    }));
+  })()`);
+  const firstBackupItem = modalState?.find((b) => b.title === "备份 #1");
+  check("backup modal retains multiple historical backups for selective restore", Boolean(modalState?.length === 2 && firstBackupItem && firstBackupItem.meta.includes("第 3 天")), JSON.stringify(modalState));
+
+  await clickSelector(`#backupList .backup-item[data-backup-id=${JSON.stringify(firstBackupItem.backupId)}] [data-backup-action="restore"]`);
+  const restoredCard = await waitUntil(`(() => {
+    if (!document.getElementById('backupModal').hidden) return null;
+    const card = document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]');
+    if (!card || !card.textContent.includes('第 3 天')) return null;
+    return {
+      pill: card.querySelector('.save-backup-pill')?.textContent,
+      text: card.textContent,
+    };
+  })()`);
+  assert(restoredCard?.pill === "2 份备份", "expected backups retained after selective restore");
+
+  await clickSelector(`.save-card[data-save-id=${JSON.stringify(createdSaveId)}] [data-action="play"]`);
+  const restoredGame = await waitUntil(`(() => {
+    const g = window.wildsGame;
+    if (!g.started || g.currentSaveId !== ${JSON.stringify(createdSaveId)}) return null;
+    const cow = g.mobs.find((m) => m.type === 'cow');
+    const nailong = g.mobs.find((m) => m.type === 'nailong');
+    return {
+      health: g.player.health,
+      day: g.clock.day,
+      slot0: g.inventory.equipment[0],
+      cowHealth: cow?.health,
+      nailongHealth: nailong?.health,
+    };
+  })()`);
+  check("restoring backup #1 rolls back player state and restores removed nailong and cow HP", Boolean(restoredGame && restoredGame.health === 83 && restoredGame.day === 3 && restoredGame.slot0?.itemId === "cooked_beef" && restoredGame.slot0?.count === 4 && restoredGame.cowHealth === 77 && restoredGame.nailongHealth === 45), JSON.stringify(restoredGame));
+
+  await clickSelector("#exitGame");
+  await waitUntil("!document.getElementById('exitConfirmOverlay').hidden");
+  await clickSelector("#confirmExitGame");
+  await waitUntil(`!wildsGame.started && !!document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]')`);
+
+  await clickSelector(`.save-card[data-save-id=${JSON.stringify(createdSaveId)}] [data-action="delete"]`);
+  const deletePrompt = await waitUntil(`(() => {
+    const modal = document.getElementById('deleteSaveModal');
+    if (!modal || modal.hidden) return null;
+    return document.getElementById('deleteSaveMessage')?.textContent || '';
+  })()`);
+  await clickSelector("#confirmDeleteSave");
+  const deletedResult = await waitUntil(`(async () => {
+    if (!document.getElementById('deleteSaveModal').hidden) return null;
+    if (document.querySelector('.save-card[data-save-id=${JSON.stringify(createdSaveId)}]')) return null;
+    const leftBackups = await Wilds.SaveStore.listBackups(${JSON.stringify(createdSaveId)});
+    return { removedFromDom: true, leftBackupsCount: leftBackups.length };
+  })()`);
+  check("deleting save confirms backup count, removes card and cascades backup deletion", Boolean(deletePrompt?.includes("2 份历史备份") && deletedResult?.removedFromDom && deletedResult?.leftBackupsCount === 0), JSON.stringify({ deletePrompt, deletedResult }));
+
   check("no uncaught JavaScript or console errors", errors.length === 0, errors.join(" | "));
   console.log(`\n  ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exitCode = 1;

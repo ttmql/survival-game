@@ -207,17 +207,19 @@ try{
    g.mobs = [];
    g.combatMusicUntil = 0;
    const farSheep = g.spawnMob("sheep", -20, 0);
+   const farBeyond25Sheep = g.spawnMob("sheep", -40, 0);
    const farZombie = g.spawnMob("zombie", -20, 1);
+   const farBeyond25Zombie = g.spawnMob("zombie", -40, 1);
    const farLucian = g.spawnMob("dark_lucian", -20, -1);
-   const tooFarSheep = g.spawnMob("sheep", -30, 0);
    const approachBaseNow = performance.now() + 10000;
    for (let i = 0; i < 10; i++) g.updateMobs(0.1, approachBaseNow + i * 100);
    g.updateAudio(approachBaseNow + 1000);
    const approachCheck = {
      sheep: { approaching: farSheep.approachingPlayer, aggro: farSheep.aggro, movedCloser: farSheep.x > -390 },
+     farSheep: { approaching: farBeyond25Sheep.approachingPlayer, aggro: farBeyond25Sheep.aggro, movedCloser: farBeyond25Sheep.x > -790 },
      zombie: { approaching: farZombie.approachingPlayer, aggro: farZombie.aggro, movedCloser: farZombie.x > -390 },
+     farZombie: { approaching: farBeyond25Zombie.approachingPlayer, aggro: farBeyond25Zombie.aggro, movedCloser: farBeyond25Zombie.x > -790 },
      lucian: { approaching: farLucian.approachingPlayer, aggro: farLucian.aggro, movedCloser: farLucian.x > -390 },
-     tooFarApproaching: tooFarSheep.approachingPlayer,
      combatMusicUntil: g.combatMusicUntil,
      scene: g.audio.scene,
    };
@@ -318,9 +320,10 @@ try{
  assert.ok(hcCombat.afterFish.playerHealth <= 90);
  assert.deepEqual(hcCombat.approachCheck, {
    sheep: { approaching: true, aggro: false, movedCloser: true },
+   farSheep: { approaching: true, aggro: false, movedCloser: true },
    zombie: { approaching: true, aggro: false, movedCloser: true },
+   farZombie: { approaching: true, aggro: false, movedCloser: true },
    lucian: { approaching: true, aggro: false, movedCloser: true },
-   tooFarApproaching: false,
    combatMusicUntil: 0,
    scene: "day1",
  });

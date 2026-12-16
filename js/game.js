@@ -15,6 +15,8 @@
   const DROP_COLLECT_RADIUS = 6;
   const DROP_MAGNET_MIN_SPEED = 115;
   const DROP_MAGNET_EXTRA_SPEED = 110;
+  const FREE_CAMERA_SPEED = 260;
+  const AUTO_SAVE_INTERVAL = 30;
   const CAGE_LIVE_LIMIT = 10;
   const BASE_MINING_DURATION_MS = 650;
   const HAND_MINING_MULTIPLIER = 4;
@@ -132,7 +134,7 @@
     Escape: "退出", Tab: "按键切换", Space: "暂停",
     KeyW: "向上", KeyA: "向左", KeyS: "向下", KeyD: "向右",
     ArrowUp: "向上", ArrowLeft: "向左", ArrowDown: "向下", ArrowRight: "向右",
-    ShiftLeft: "奔跑", ShiftRight: "奔跑", KeyM: "地图", KeyG: "进出矿洞",
+    ShiftLeft: "奔跑", ShiftRight: "奔跑", KeyM: "地图", KeyG: "进出矿洞", KeyY: "视野跟随",
   };
 
   // Higher overlays come first. Gameplay state and audio don't depend on this list.
@@ -250,8 +252,19 @@
       this.revivalArc = document.getElementById("revivalArc");
       this.revivalSeconds = document.getElementById("revivalSeconds");
       this.startScreen = document.getElementById("startScreen");
+      this.saveNameInput = document.getElementById("saveNameInput");
       this.seedInput = document.getElementById("seedInput");
       this.startGameButton = document.getElementById("startGameBtn");
+      this.saveListEl = document.getElementById("saveList");
+      this.saveEmptyState = document.getElementById("saveEmptyState");
+      this.saveCountBadge = document.getElementById("saveCountBadge");
+      this.backupModal = document.getElementById("backupModal");
+      this.backupModalSubtitle = document.getElementById("backupModalSubtitle");
+      this.backupListEl = document.getElementById("backupList");
+      this.backupEmptyEl = document.getElementById("backupEmpty");
+      this.deleteSaveModal = document.getElementById("deleteSaveModal");
+      this.deleteSaveMessage = document.getElementById("deleteSaveMessage");
+      this.lobbyToastEl = document.getElementById("lobbyToast");
       this.minimapCanvas = document.getElementById("minimap");
       this.minimapCtx = this.minimapCanvas.getContext("2d");
       this.minimapCtx.imageSmoothingEnabled = false;
@@ -261,6 +274,8 @@
       this.terrainName = document.getElementById("terrainName");
       this.coordReadout = document.getElementById("coordReadout");
       this.startHint = document.getElementById("startHint");
+      this.cameraLockIndicator = document.getElementById("cameraLockIndicator");
+      this.cameraLockLabel = document.getElementById("cameraLockLabel");
       this.sceneFlash = document.getElementById("sceneFlash");
 
       this.mapOverlay = document.getElementById("mapOverlay");
@@ -458,6 +473,8 @@
       this.pointerClientY = 0;
       this.pointerInside = false;
       this.pointerId = null;
+      this.cameraLocked = true;
+      this.freeCamera = null;
       this.hoverTarget = null;
       this.mining = null;
       this.objectClickCandidate = null;
@@ -468,6 +485,14 @@
       this.player = null;
       this.seed = null;
       this.seedText = "";
+      this.currentSaveId = null;
+      this.currentSaveName = "";
+      this.currentSaveCreatedAt = 0;
+      this.autoSaveElapsed = 0;
+      this.lobbySaves = [];
+      this.activeBackupSaveId = null;
+      this.pendingDeleteSaveId = null;
+      this.lobbyToastTimer = null;
       this.requestedSeed = seedFromLocation();
       this.seedInput.value = this.requestedSeed || "";
 
@@ -527,6 +552,7 @@
       this.clearPortalEffects();
       this.clearFoodPress();
       this.closeGamePanels();
+      this.setCameraLocked(true);
       this.releaseMiningPointer();
       this.cancelMining();
       this.pointerInside = false;
@@ -674,6 +700,7 @@
       this.player.isWading = this.player.waterDepth === 1;
       this.player.attackDamage = this.player.baseAttackDamage;
       this.keys.clear();
+      this.setCameraLocked(true);
       this.releaseMiningPointer();
       this.cancelMining();
       this.pointerInside = false;
@@ -738,7 +765,13 @@
 
     bindEvents() {
       document.addEventListener("keydown", (event) => {
-        if (!this.started) return;
+        if (!this.started) {
+          if (event.code === "Escape") {
+            if (this.backupModal && !this.backupModal.hidden) this.closeBackupModal();
+            else if (this.deleteSaveModal && !this.deleteSaveModal.hidden) this.closeDeleteSaveModal();
+          }
+          return;
+        }
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.code === "Escape") {
           if (!event.repeat && this.closeGamePanel()) event.preventDefault();
@@ -772,6 +805,11 @@
         }
         if (event.code === "KeyG") {
           if (!event.repeat && !panel) this.caves?.enter();
+          return;
+        }
+        if (event.code === "KeyY" && !event.repeat && this.canUseWorldInput()) {
+          event.preventDefault();
+          this.toggleCameraLock();
           return;
         }
         const code = event.code.replace(/^Numpad([0-9])$/, "Digit$1");
@@ -870,33 +908,401 @@
         event.preventDefault();
         this.beginGameFromStart();
       });
+
+      this.saveNameInput?.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        this.beginGameFromStart();
+      });
+
+      this.saveListEl?.addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-action]");
+        if (!button || button.disabled) return;
+        const card = button.closest("[data-save-id]");
+        const saveId = card?.dataset.saveId;
+        if (!saveId) return;
+        const action = button.dataset.action;
+        if (action === "play") this.loadSaveById(saveId);
+        else if (action === "backup") this.createBackupForSave(saveId);
+        else if (action === "restore") this.openBackupModal(saveId);
+        else if (action === "delete") this.openDeleteSaveModal(saveId);
+      });
+
+      document.getElementById("closeBackupModal")?.addEventListener("click", () => this.closeBackupModal());
+      document.getElementById("backupCreateQuickBtn")?.addEventListener("click", () => {
+        if (this.activeBackupSaveId) this.createBackupForSave(this.activeBackupSaveId, true);
+      });
+      this.backupModal?.addEventListener("click", (event) => {
+        if (event.target === this.backupModal) this.closeBackupModal();
+      });
+      this.backupListEl?.addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-backup-action]");
+        if (!button || !this.activeBackupSaveId) return;
+        const item = button.closest("[data-backup-id]");
+        const backupId = item?.dataset.backupId;
+        if (!backupId) return;
+        if (button.dataset.backupAction === "restore") this.restoreBackupForSave(this.activeBackupSaveId, backupId);
+        else if (button.dataset.backupAction === "delete") this.deleteBackupForSave(this.activeBackupSaveId, backupId);
+      });
+
+      document.getElementById("cancelDeleteSave")?.addEventListener("click", () => this.closeDeleteSaveModal());
+      document.getElementById("confirmDeleteSave")?.addEventListener("click", () => this.confirmDeleteSave());
+      this.deleteSaveModal?.addEventListener("click", (event) => {
+        if (event.target === this.deleteSaveModal) this.closeDeleteSaveModal();
+      });
+
+      window.addEventListener("pagehide", () => {
+        if (this.started && this.currentSaveId) {
+          this.saveCurrentGame();
+        }
+      });
+
+      this.refreshSaveLobby();
+    }
+
+    showLobbyToast(message, durationMs = 2200) {
+      if (!this.lobbyToastEl) return;
+      if (this.lobbyToastTimer) {
+        clearTimeout(this.lobbyToastTimer);
+        this.lobbyToastTimer = null;
+      }
+      this.lobbyToastEl.textContent = message;
+      this.lobbyToastEl.hidden = false;
+      this.lobbyToastTimer = setTimeout(() => {
+        if (this.lobbyToastEl) this.lobbyToastEl.hidden = true;
+        this.lobbyToastTimer = null;
+      }, durationMs);
+    }
+
+    formatSaveTimestamp(ts) {
+      if (!Number.isFinite(ts) || ts <= 0) return "刚刚";
+      const d = new Date(ts);
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    async refreshSaveLobby() {
+      if (!Wilds.SaveStore || !this.saveListEl) return;
+      try {
+        const saves = await Wilds.SaveStore.listSaves();
+        this.lobbySaves = saves;
+        this.renderSaveLobby(saves);
+      } catch {
+        this.lobbySaves = [];
+        this.renderSaveLobby([]);
+      }
+    }
+
+    renderSaveLobby(saves = this.lobbySaves || []) {
+      if (!this.saveListEl) return;
+      const modeNames = { survival: "生存模式", hardcore: "极限生存", creative: "创造模式" };
+      if (this.saveCountBadge) this.saveCountBadge.textContent = `${saves.length} 个世界`;
+      if (this.saveEmptyState) this.saveEmptyState.hidden = saves.length > 0;
+      this.saveListEl.replaceChildren();
+
+      for (const save of saves) {
+        const mode = save.sessionMode || save.gameMode || "survival";
+        const summary = save.summary || {};
+        const backupCount = Number(summary.backupCount) || 0;
+        const card = document.createElement("article");
+        card.className = "save-card";
+        card.dataset.saveId = save.id;
+        card.dataset.mode = mode;
+        card.setAttribute("role", "listitem");
+
+        const top = document.createElement("div");
+        top.className = "save-card-top";
+        const titleWrap = document.createElement("div");
+        titleWrap.className = "save-card-title-wrap";
+        const nameEl = document.createElement("h3");
+        nameEl.className = "save-card-name";
+        nameEl.textContent = save.name || "荒野世界";
+        nameEl.title = save.name || "荒野世界";
+        const modeTag = document.createElement("span");
+        modeTag.className = "save-mode-tag";
+        modeTag.dataset.mode = mode;
+        modeTag.textContent = modeNames[mode] || "生存模式";
+        titleWrap.append(nameEl, modeTag);
+        if (backupCount > 0) {
+          const bakTag = document.createElement("span");
+          bakTag.className = "save-backup-pill";
+          bakTag.textContent = `${backupCount} 份备份`;
+          titleWrap.appendChild(bakTag);
+        }
+        const timeEl = document.createElement("span");
+        timeEl.className = "save-updated-time";
+        timeEl.textContent = this.formatSaveTimestamp(save.updatedAt);
+        top.append(titleWrap, timeEl);
+
+        const meta = document.createElement("div");
+        meta.className = "save-card-meta";
+        const seedSpan = document.createElement("span");
+        seedSpan.className = "save-meta-seed";
+        seedSpan.textContent = `种子 ${save.seedText || "随机"}`;
+        seedSpan.title = save.seedText || "";
+        const daySpan = document.createElement("span");
+        daySpan.textContent = `第 ${summary.day || 1} 天 · ${summary.timeFormatted || "06:00"} ${summary.phaseLabel || ""}`.trim();
+        const depthSpan = document.createElement("span");
+        depthSpan.textContent = summary.depth ? `矿洞 B${summary.depth}` : "地表";
+        const expSpan = document.createElement("span");
+        expSpan.textContent = `已探索 ${summary.exploredCount || 0} 格`;
+        meta.append(seedSpan, daySpan, depthSpan, expSpan);
+
+        const actions = document.createElement("div");
+        actions.className = "save-card-actions";
+        const playBtn = document.createElement("button");
+        playBtn.type = "button";
+        playBtn.className = "save-btn save-btn-play";
+        playBtn.dataset.action = "play";
+        playBtn.textContent = "进入游戏";
+
+        const bakBtn = document.createElement("button");
+        bakBtn.type = "button";
+        bakBtn.className = "save-btn save-btn-backup";
+        bakBtn.dataset.action = "backup";
+        bakBtn.textContent = "备份";
+
+        const restoreBtn = document.createElement("button");
+        restoreBtn.type = "button";
+        restoreBtn.className = "save-btn save-btn-restore";
+        restoreBtn.dataset.action = "restore";
+        restoreBtn.textContent = backupCount > 0 ? `还原备份 (${backupCount})` : "还原备份";
+        restoreBtn.disabled = backupCount <= 0;
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "save-btn save-btn-delete";
+        delBtn.dataset.action = "delete";
+        delBtn.textContent = "删除";
+
+        actions.append(playBtn, bakBtn, restoreBtn, delBtn);
+        card.append(top, meta, actions);
+        this.saveListEl.appendChild(card);
+      }
+    }
+
+    buildSaveRecord() {
+      if (!this.player || !this.world || !Wilds.SaveCodec) return null;
+      if (!this.currentSaveId) {
+        this.currentSaveId = `save_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+      if (!this.currentSaveCreatedAt) {
+        this.currentSaveCreatedAt = Date.now();
+      }
+      return Wilds.SaveCodec.serializeGame(this, {
+        id: this.currentSaveId,
+        name: this.currentSaveName || "荒野世界",
+        createdAt: this.currentSaveCreatedAt,
+      });
+    }
+
+    saveCurrentGame() {
+      const record = this.buildSaveRecord();
+      if (!record || !Wilds.SaveStore) return Promise.resolve(null);
+      this.autoSaveElapsed = 0;
+      return Wilds.SaveStore.putSave(record).catch(() => null);
+    }
+
+    async loadSaveById(saveId) {
+      if (this.started || this._loadingSave || !Wilds.SaveStore || !Wilds.SaveCodec) return false;
+      this._loadingSave = true;
+      try {
+        const record = await Wilds.SaveStore.getSave(saveId);
+        if (!record) {
+          this.showLobbyToast("未找到该存档");
+          await this.refreshSaveLobby();
+          return false;
+        }
+        this.closeBackupModal();
+        this.closeDeleteSaveModal();
+        const { removedItems } = Wilds.SaveCodec.restoreGame(this, record);
+        this.started = true;
+        if (this.startScreen) this.startScreen.hidden = true;
+        document.body.classList.remove("start-mode");
+        document.body.classList.add("game-mode");
+        this.startGameButton?.blur();
+        this.seedInput?.blur();
+        this.saveNameInput?.blur();
+        this.lastFrameTime = 0;
+        this.keys.clear();
+        this.hintHidden = false;
+        this.startHint?.classList.remove("is-hidden");
+        storeSeedInLocation(this.seedText);
+        this.audio.start();
+        this.updateAudio(performance.now());
+        this.startLoop();
+        if (removedItems > 0) {
+          this.showToast(`已兼容旧版本，清理了 ${removedItems} 项已移除物品`, 3200);
+        } else {
+          this.showToast(`已载入存档【${this.currentSaveName}】`, 1500);
+        }
+        return true;
+      } finally {
+        this._loadingSave = false;
+      }
+    }
+
+    async createBackupForSave(saveId, insideModal = false) {
+      if (!Wilds.SaveStore) return null;
+      const backup = await Wilds.SaveStore.createBackup(saveId);
+      await this.refreshSaveLobby();
+      if (insideModal || (this.backupModal && !this.backupModal.hidden && this.activeBackupSaveId === saveId)) {
+        await this.renderBackupModalList(saveId);
+      }
+      this.showLobbyToast(`已创建【${backup.label}】`);
+      return backup;
+    }
+
+    async openBackupModal(saveId) {
+      if (!this.backupModal || !Wilds.SaveStore) return;
+      this.activeBackupSaveId = saveId;
+      const save = (this.lobbySaves || []).find((s) => s.id === saveId);
+      if (this.backupModalSubtitle) {
+        this.backupModalSubtitle.textContent = save
+          ? `存档：${save.name} · 种子 ${save.seedText || "随机"}`
+          : "";
+      }
+      await this.renderBackupModalList(saveId);
+      this.backupModal.hidden = false;
+    }
+
+    closeBackupModal() {
+      if (this.backupModal) this.backupModal.hidden = true;
+      this.activeBackupSaveId = null;
+    }
+
+    async renderBackupModalList(saveId) {
+      if (!this.backupListEl || !Wilds.SaveStore) return;
+      const backups = await Wilds.SaveStore.listBackups(saveId);
+      if (this.backupEmptyEl) this.backupEmptyEl.hidden = backups.length > 0;
+      this.backupListEl.replaceChildren();
+
+      for (const bak of backups) {
+        const s = bak.summary || {};
+        const row = document.createElement("div");
+        row.className = "backup-item";
+        row.dataset.backupId = bak.id;
+        row.setAttribute("role", "listitem");
+
+        const info = document.createElement("div");
+        info.className = "backup-item-info";
+        const title = document.createElement("div");
+        title.className = "backup-item-title";
+        const strong = document.createElement("strong");
+        strong.textContent = bak.label || "历史备份";
+        const time = document.createElement("span");
+        time.className = "backup-item-time";
+        time.textContent = this.formatSaveTimestamp(bak.createdAt);
+        title.append(strong, time);
+
+        const meta = document.createElement("div");
+        meta.className = "backup-item-meta";
+        const depthText = s.depth ? `矿洞 B${s.depth}` : "地表";
+        meta.textContent = `第 ${s.day || 1} 天 · ${s.timeFormatted || "06:00"} · ${depthText} · 已探索 ${s.exploredCount || 0} 格`;
+        info.append(title, meta);
+
+        const actions = document.createElement("div");
+        actions.className = "backup-item-actions";
+        const restoreBtn = document.createElement("button");
+        restoreBtn.type = "button";
+        restoreBtn.className = "save-btn save-btn-restore";
+        restoreBtn.dataset.backupAction = "restore";
+        restoreBtn.textContent = "还原此备份";
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "save-btn save-btn-delete";
+        delBtn.dataset.backupAction = "delete";
+        delBtn.textContent = "删除";
+
+        actions.append(restoreBtn, delBtn);
+        row.append(info, actions);
+        this.backupListEl.appendChild(row);
+      }
+    }
+
+    async restoreBackupForSave(saveId, backupId) {
+      if (!Wilds.SaveStore) return null;
+      const restored = await Wilds.SaveStore.restoreBackup(saveId, backupId);
+      await this.refreshSaveLobby();
+      this.closeBackupModal();
+      this.showLobbyToast(`已将【${restored.name}】还原至所选备份`);
+      return restored;
+    }
+
+    async deleteBackupForSave(saveId, backupId) {
+      if (!Wilds.SaveStore) return;
+      await Wilds.SaveStore.deleteBackup(saveId, backupId);
+      await this.refreshSaveLobby();
+      await this.renderBackupModalList(saveId);
+      this.showLobbyToast("已删除该份历史备份");
+    }
+
+    openDeleteSaveModal(saveId) {
+      if (!this.deleteSaveModal) return;
+      const save = (this.lobbySaves || []).find((s) => s.id === saveId);
+      this.pendingDeleteSaveId = saveId;
+      if (this.deleteSaveMessage) {
+        const bakCount = Number(save?.summary?.backupCount) || 0;
+        this.deleteSaveMessage.textContent = bakCount > 0
+          ? `确定要永久删除存档【${save?.name || "荒野世界"}】以及它名下的 ${bakCount} 份历史备份吗？此操作无法撤销。`
+          : `确定要永久删除存档【${save?.name || "荒野世界"}】吗？此操作无法撤销。`;
+      }
+      this.deleteSaveModal.hidden = false;
+    }
+
+    closeDeleteSaveModal() {
+      if (this.deleteSaveModal) this.deleteSaveModal.hidden = true;
+      this.pendingDeleteSaveId = null;
+    }
+
+    async confirmDeleteSave() {
+      const saveId = this.pendingDeleteSaveId;
+      this.closeDeleteSaveModal();
+      if (!saveId || !Wilds.SaveStore) return;
+      await Wilds.SaveStore.deleteSave(saveId);
+      await this.refreshSaveLobby();
+      this.showLobbyToast("存档已删除");
     }
 
     beginGameFromStart() {
       if (this.started) return;
 
       const rawSeed = this.seedInput.value;
+      const rawName = (this.saveNameInput?.value || "").trim();
       const selectedMode = document.querySelector('input[name="gameMode"]:checked')?.value;
       this.sessionMode = selectedMode === "creative" ? "creative" : selectedMode === "hardcore" ? "hardcore" : "survival";
       this.gameMode = this.sessionMode;
+      this.currentSaveId = `save_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      this.currentSaveName = rawName || `荒野世界 ${(this.lobbySaves?.length || 0) + 1}`;
+      this.currentSaveCreatedAt = Date.now();
+      this.autoSaveElapsed = 0;
+
       this.inventory = new Wilds.Inventory();
       this.inventory.creative = this.isCreative();
       if (!this.isCreative()) {
         this.inventory.addEquipment("creation_scroll");
         this.inventory.swap({ area: "equipment", index: 0 }, { area: "equipment", index: 1 });
       }
+      this.closeBackupModal();
+      this.closeDeleteSaveModal();
       this.started = true;
       this.startScreen.hidden = true;
       document.body.classList.remove("start-mode");
       document.body.classList.add("game-mode");
       this.startGameButton.blur();
       this.seedInput.blur();
+      if (this.saveNameInput) {
+        this.saveNameInput.blur();
+        this.saveNameInput.value = "";
+      }
       this.requestedSeed = rawSeed.length > 0 ? rawSeed : null;
       this.lastFrameTime = 0;
       this.keys.clear();
       this.regenerate(false, this.requestedSeed);
       this.audio.start();
       this.updateAudio(performance.now());
+      this.saveCurrentGame();
     }
 
     isCreative() { return this.gameMode === "creative"; }
@@ -974,6 +1380,7 @@
     }
 
     returnToStart() {
+      const pendingSave = this.started && this.currentSaveId ? this.buildSaveRecord() : null;
       this.closeSleep();
       this.clearPortalEffects();
       this.clearFoodPress();
@@ -981,11 +1388,16 @@
       this.cancelMining();
       this.closeGamePanels();
       this.closeDeath();
+      this.setCameraLocked(true);
       this.started = false;
       this.paused = false;
       this.pauseOverlay.hidden = true;
       this.isDead = false;
       this.keys.clear();
+      this.currentSaveId = null;
+      this.currentSaveName = "";
+      this.currentSaveCreatedAt = 0;
+      this.autoSaveElapsed = 0;
       this.mobs = [];
       this.projectiles = [];
       this.drops = [];
@@ -1028,6 +1440,13 @@
       this.startHint.classList.remove("is-hidden");
       this.hideItemDetails();
       this.renderInventory();
+      if (pendingSave && Wilds.SaveStore) {
+        Wilds.SaveStore.putSave(pendingSave)
+          .then(() => this.refreshSaveLobby())
+          .catch(() => this.refreshSaveLobby());
+      } else {
+        this.refreshSaveLobby();
+      }
     }
 
     weatherAt(day = this.clock?.day) {
@@ -1227,6 +1646,7 @@
       this.caves = Wilds.Caves ? new Wilds.Caves.CaveTree(this) : null;
       this.waterJet = null;
       this.invalidateRooms();
+      this.setCameraLocked(true);
       this.releaseMiningPointer();
       this.cancelMining();
       this.pointerInside = false;
@@ -1273,6 +1693,92 @@
 
     canUseWorldInput() {
       return !this.paused && !this.isDead && !this.sleeping && !this.activeGamePanel();
+    }
+
+    isTileExplored(tx, ty) {
+      if (!this.explored) return true;
+      return typeof this.explored.hasTile === "function"
+        ? this.explored.hasTile(tx, ty)
+        : this.explored.has(this.tileKey ? this.tileKey(tx, ty) : `${tx},${ty}`);
+    }
+
+    isWorldTileVisible(tx, ty) {
+      if (this.cameraLocked !== false) return true;
+      return this.isTileExplored(tx, ty);
+    }
+
+    getCameraCenter() {
+      if (this.cameraLocked === false && this.freeCamera) {
+        return { x: this.freeCamera.x, y: this.freeCamera.y };
+      }
+      return {
+        x: this.player.x + (this.player.cameraOffset?.x || 0),
+        y: this.player.y + (this.player.cameraOffset?.y || 0),
+      };
+    }
+
+    updateCameraLockUI() {
+      const free = this.cameraLocked === false;
+      this.viewport?.classList.toggle("is-free-camera", free);
+      this.cameraLockIndicator?.classList.toggle("is-free", free);
+      if (this.cameraLockLabel) {
+        this.cameraLockLabel.textContent = free ? "自由视野 · 方向键移动视野" : "镜头锁定 · 玩家居中";
+      }
+    }
+
+    setCameraLocked(locked, notify = false) {
+      const nextLocked = Boolean(locked);
+      if (!nextLocked) {
+        if (this.cameraLocked !== false || !this.freeCamera) {
+          if (this.player) {
+            const center = this.getCameraCenter();
+            this.freeCamera = { x: center.x, y: center.y };
+          } else {
+            this.freeCamera = null;
+          }
+        }
+        if (this.player) this.player.cameraOffset = null;
+        this.cameraLocked = false;
+      } else {
+        this.cameraLocked = true;
+        this.freeCamera = null;
+        if (this.player) this.player.cameraOffset = null;
+      }
+      this.updateCameraLockUI();
+      if (this.player && this.started) {
+        this.refreshPointerTile();
+        this.updatePointerTarget();
+      }
+      if (notify) {
+        this.audio?.cue?.("switchSlot");
+        this.showToast(nextLocked ? "已恢复视野跟随" : "已取消视野跟随 · 方向键移动视野，WASD 移动角色", 1500);
+      }
+    }
+
+    toggleCameraLock() {
+      this.setCameraLocked(this.cameraLocked === false, true);
+    }
+
+    getFreeCameraMoveVector() {
+      if (this.cameraLocked !== false || !this.freeCamera || !this.canUseWorldInput() || !this.keys) {
+        return { x: 0, y: 0 };
+      }
+      let vx = (this.keys.has("ArrowRight") ? 1 : 0) - (this.keys.has("ArrowLeft") ? 1 : 0);
+      let vy = (this.keys.has("ArrowDown") ? 1 : 0) - (this.keys.has("ArrowUp") ? 1 : 0);
+      const mag = Math.hypot(vx, vy);
+      if (mag > 1) {
+        vx /= mag;
+        vy /= mag;
+      }
+      return { x: vx, y: vy };
+    }
+
+    updateFreeCamera(dt) {
+      if (this.cameraLocked !== false || !this.freeCamera || dt <= 0) return;
+      const dir = this.getFreeCameraMoveVector();
+      if (!dir.x && !dir.y) return;
+      this.freeCamera.x += dir.x * FREE_CAMERA_SPEED * dt;
+      this.freeCamera.y += dir.y * FREE_CAMERA_SPEED * dt;
     }
 
     openGamePanel(name) {
@@ -1338,11 +1844,12 @@
     readInput() {
       if (this.summoner?.channel) return { x: 0, y: 0, sprint: false };
       const keys = this.keys;
+      const freeCamera = this.cameraLocked === false;
 
-      const left = keys.has("KeyA") || keys.has("ArrowLeft");
-      const right = keys.has("KeyD") || keys.has("ArrowRight");
-      const up = keys.has("KeyW") || keys.has("ArrowUp");
-      const down = keys.has("KeyS") || keys.has("ArrowDown");
+      const left = keys.has("KeyA") || (!freeCamera && keys.has("ArrowLeft"));
+      const right = keys.has("KeyD") || (!freeCamera && keys.has("ArrowRight"));
+      const up = keys.has("KeyW") || (!freeCamera && keys.has("ArrowUp"));
+      const down = keys.has("KeyS") || (!freeCamera && keys.has("ArrowDown"));
       const invert = !this.isCreative?.() && (this.player?.hallucinationRemainingHours > 0) ? -1 : 1;
       const moveX = (right ? 1 : 0) - (left ? 1 : 0);
       const moveY = (down ? 1 : 0) - (up ? 1 : 0);
@@ -1390,6 +1897,7 @@
         this.player.weatherSpeed = this.weatherSpeed();
         this.player.update(delta, input.x, input.y, input.sprint);
         this.updatePortalCamera(delta);
+        this.updateFreeCamera(delta);
         this.player.updateVitals(delta);
         if (this.world.depth && this.player.terrain === TERRAIN.LAVA) {
           this.audio?.cue?.("burn");
@@ -1428,6 +1936,8 @@
       this.updateAudio(now);
       this.renderer.render({
         player: this.player,
+        camera: this.getCameraCenter(),
+        explored: this.explored,
         time: this.elapsed,
         lighting: this.sceneLighting(),
         drops: this.drops,
@@ -1460,6 +1970,13 @@
       if (this.player.moving && !this.hintHidden) {
         this.hintHidden = true;
         this.startHint.classList.add("is-hidden");
+      }
+
+      if (this.currentSaveId) {
+        this.autoSaveElapsed = (this.autoSaveElapsed || 0) + delta;
+        if (this.autoSaveElapsed >= AUTO_SAVE_INTERVAL) {
+          this.saveCurrentGame();
+        }
       }
 
       this.startLoop();
@@ -1513,9 +2030,10 @@
       const cropY = (CONFIG.VIEW_HEIGHT * scale - rect.height) / 2;
       const internalX = ((clientX - rect.left) + cropX) / scale;
       const internalY = ((clientY - rect.top) + cropY) / scale;
+      const cam = this.getCameraCenter();
       return {
-        x: this.player.x + (this.player.cameraOffset?.x || 0) - CONFIG.VIEW_WIDTH / 2 + internalX,
-        y: this.player.y + (this.player.cameraOffset?.y || 0) - CONFIG.VIEW_HEIGHT / 2 + internalY,
+        x: cam.x - CONFIG.VIEW_WIDTH / 2 + internalX,
+        y: cam.y - CONFIG.VIEW_HEIGHT / 2 + internalY,
       };
     }
 
@@ -1537,8 +2055,9 @@
         return null;
       }
 
-      const camX = this.player.x + (this.player.cameraOffset?.x || 0) - CONFIG.VIEW_WIDTH / 2;
-      const camY = this.player.y + (this.player.cameraOffset?.y || 0) - CONFIG.VIEW_HEIGHT / 2;
+      const cam = this.getCameraCenter();
+      const camX = cam.x - CONFIG.VIEW_WIDTH / 2;
+      const camY = cam.y - CONFIG.VIEW_HEIGHT / 2;
       const worldX = camX + internalX;
       const worldY = camY + internalY;
 
@@ -1960,7 +2479,7 @@
       this.pointerClientX = event.clientX;
       this.pointerClientY = event.clientY;
       const tile = this.getPointerTileAt(event.clientX, event.clientY);
-      if (!tile) return;
+      if (!tile || !this.isWorldTileVisible(tile.tx, tile.ty)) return;
 
       this.pointerInside = true;
       this.pointerTile = tile;
@@ -2152,7 +2671,8 @@
     }
 
     updatePointerTarget() {
-      if (!this.pointerInside || !this.pointerTile || !this.canUseWorldInput()) {
+      if (!this.pointerInside || !this.pointerTile || !this.canUseWorldInput() ||
+          !this.isWorldTileVisible(this.pointerTile.tx, this.pointerTile.ty)) {
         this.hoverTarget = null;
         return;
       }
@@ -2431,16 +2951,21 @@
     renderTarget() {
       if (!this.canUseWorldInput()) return null;
       const selected = this.getSelectedStack();
-      if (selected?.item.skill === "portal" && this.pointerInside && !this.player.portalFrozen) {
+      if (selected?.item?.skill === "portal" && this.pointerInside && !this.player.portalFrozen) {
         const point = this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY);
-        if (point) return { ...this.portalPlan(point.x, point.y), kind: "portal" };
+        if (point && this.isWorldTileVisible(Math.floor(point.x / CONFIG.TILE_SIZE), Math.floor(point.y / CONFIG.TILE_SIZE))) {
+          return { ...this.portalPlan(point.x, point.y), kind: "portal" };
+        }
       }
       if (!this.mining && selected?.item?.throwable === "blg" && this.pointerInside) {
         const point = this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY);
-        if (point) return { ...this.giftPlan(point.x, point.y), kind: "gift" };
+        if (point && this.isWorldTileVisible(Math.floor(point.x / CONFIG.TILE_SIZE), Math.floor(point.y / CONFIG.TILE_SIZE))) {
+          return { ...this.giftPlan(point.x, point.y), kind: "gift" };
+        }
       }
       if (!this.mining && this.pointerInside && this.pointerTile && selected?.item?.placeType) {
         const { tx, ty } = this.pointerTile;
+        if (!this.isWorldTileVisible(tx, ty)) return null;
         const { valid, tiles } = this.placementPlan(selected.item, tx, ty);
         return {
           tx, ty, kind: "placement", valid,

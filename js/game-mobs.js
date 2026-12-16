@@ -716,7 +716,10 @@
         this.applyDaylightDamage(dt);
       }
       const gazeEnabled = this.pointerInside && this.canUseWorldInput();
-      const gaze = gazeEnabled ? this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY) : null;
+      const rawGaze = gazeEnabled ? this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY) : null;
+      const gaze = rawGaze && (!this.isWorldTileVisible ||
+        this.isWorldTileVisible(Math.floor(rawGaze.x / CONFIG.TILE_SIZE), Math.floor(rawGaze.y / CONFIG.TILE_SIZE)))
+        ? rawGaze : null;
 
       for (let i = this.mobs.length - 1; i >= 0; i -= 1) {
         const mob = this.mobs[i];
@@ -934,12 +937,7 @@
     },
 
     shouldHardcoreApproach(mob, distance) {
-      return Boolean(
-        this.isHardcore?.() &&
-        !this.isDead &&
-        distance > CONFIG.TILE_SIZE * 1.15 &&
-        distance <= CONFIG.HARDCORE_APPROACH_RADIUS * CONFIG.TILE_SIZE
-      );
+      return Boolean(this.isHardcore?.() && !this.isDead && distance > CONFIG.TILE_SIZE * 1.15);
     },
 
     hardcoreApproachMob(mob, dx, dy, now, dt) {

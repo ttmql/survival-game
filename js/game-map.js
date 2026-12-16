@@ -87,6 +87,56 @@
       return coords ? this.deleteTile(coords[0], coords[1]) : false;
     }
 
+    exportChunks() {
+      const out = [];
+      for (const [chunkId, bits] of this.chunks) {
+        let hex = "";
+        for (let i = 0; i < bits.length; i += 1) {
+          hex += bits[i].toString(16).padStart(2, "0");
+        }
+        out.push([chunkId, hex]);
+      }
+      return out;
+    }
+
+    importChunks(entries) {
+      this.chunks.clear();
+      this._size = 0;
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          if (!Array.isArray(entry) || entry.length < 2) continue;
+          const chunkId = Number(entry[0]);
+          const raw = entry[1];
+          if (!Number.isFinite(chunkId)) continue;
+          const bits = new Uint8Array(EXPLORED_CHUNK_BYTES);
+          if (typeof raw === "string") {
+            const len = Math.min(EXPLORED_CHUNK_BYTES, Math.floor(raw.length / 2));
+            for (let i = 0; i < len; i += 1) {
+              const byte = parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+              if (Number.isFinite(byte)) bits[i] = byte;
+            }
+          } else if (Array.isArray(raw)) {
+            const len = Math.min(EXPLORED_CHUNK_BYTES, raw.length);
+            for (let i = 0; i < len; i += 1) bits[i] = Number(raw[i]) & 0xff;
+          }
+          let count = 0;
+          for (let i = 0; i < EXPLORED_CHUNK_BYTES; i += 1) {
+            let b = bits[i];
+            while (b) {
+              b &= b - 1;
+              count += 1;
+            }
+          }
+          if (count > 0) {
+            this.chunks.set(chunkId, bits);
+            this._size += count;
+          }
+        }
+      }
+      this.version += 1;
+      return this;
+    }
+
     clear() {
       this.chunks.clear();
       this._size = 0;
@@ -148,6 +198,26 @@
       this.lastExploredTileX = tx;
       this.lastExploredTileY = ty;
       this.lastExploredRadius = radius;
+      if (typeof this.world?.freezeChunkVersion === "function") {
+        const chunkSize = CONFIG.CHUNK_SIZE;
+        const minCx = Math.floor((tx - radius) / chunkSize);
+        const maxCx = Math.floor((tx + radius) / chunkSize);
+        const minCy = Math.floor((ty - radius) / chunkSize);
+        const maxCy = Math.floor((ty + radius) / chunkSize);
+        for (let cy = minCy; cy <= maxCy; cy += 1) {
+          const y0 = cy * chunkSize;
+          const nearY = Math.max(y0, Math.min(ty, y0 + chunkSize - 1));
+          const dy = nearY - ty;
+          for (let cx = minCx; cx <= maxCx; cx += 1) {
+            const x0 = cx * chunkSize;
+            const nearX = Math.max(x0, Math.min(tx, x0 + chunkSize - 1));
+            const dx = nearX - tx;
+            if (dx * dx + dy * dy <= radiusSq) {
+              this.world.freezeChunkVersion(cx, cy);
+            }
+          }
+        }
+      }
     },
 
     updateExplored() {

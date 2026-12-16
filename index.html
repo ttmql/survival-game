@@ -336,9 +336,10 @@
             <kbd>M</kbd>
             <span class="control-text">地图</span>
           </div>
-          <div class="control-group center-lock">
+          <div class="control-group center-lock" id="cameraLockIndicator">
+            <kbd>Y</kbd>
             <span class="lock-mark" aria-hidden="true"></span>
-            <span class="control-text">镜头锁定 · 玩家居中</span>
+            <span class="control-text" id="cameraLockLabel">镜头锁定 · 玩家居中</span>
           </div>
         </footer>
       </section>
@@ -457,11 +458,11 @@
 
     <div id="exitConfirmOverlay" class="exit-confirm-overlay" hidden>
       <section class="exit-confirm-panel" role="dialog" aria-modal="true" aria-labelledby="exitConfirmTitle">
-        <h2 id="exitConfirmTitle">退出游戏？</h2>
-        <p>退出游戏会导致当前存档丢失，是否退出？</p>
+        <h2 id="exitConfirmTitle">返回存档大厅？</h2>
+        <p>退出游戏将自动保存当前世界进度并返回存档大厅，是否继续？</p>
         <div class="exit-confirm-actions">
           <button id="cancelExitGame" class="exit-button" type="button">继续游戏</button>
-          <button id="confirmExitGame" class="exit-button" type="button">确认退出</button>
+          <button id="confirmExitGame" class="exit-button" type="button">保存并退出</button>
         </div>
       </section>
     </div>
@@ -525,38 +526,153 @@
     </footer>
   </div>
 
-  <!-- 全屏开始页（点击新游戏后进入游戏模式） -->
+  <!-- 全屏存档大厅（展示历史存档、多份备份还原与建立新存档） -->
   <div class="start-screen" id="startScreen">
     <div class="start-screen-grid" aria-hidden="true"></div>
-    <div class="start-screen-brand">
-      <span class="start-kicker">PROCEDURAL SANDBOX</span>
-      <h1>悠然求生</h1>
-      <span class="start-name-en" lang="en">Wild at Ease</span>
-      <p>一片没有被记录过的土地，正等待第一步。</p>
+    <header class="start-screen-brand start-lobby-header">
+      <div class="lobby-brand-row">
+        <span class="brand-tiles" aria-hidden="true">
+          <i class="tile tile-grass"></i>
+          <i class="tile tile-ocean"></i>
+          <i class="tile tile-rock"></i>
+          <i class="tile tile-gold"></i>
+        </span>
+        <div>
+          <span class="start-kicker">PROCEDURAL SANDBOX · ARCHIVES</span>
+          <div class="lobby-title-line">
+            <h1>悠然求生</h1>
+            <span class="start-name-en" lang="en">Wild at Ease</span>
+          </div>
+        </div>
+      </div>
+      <p>每一段踏足过的土地都会长存。游玩途中每 30 秒及退出时自动保存，可随时创建多份历史备份。</p>
+    </header>
+
+    <div class="start-lobby-grid">
+      <!-- 左侧：历史存档列表 -->
+      <section class="save-lobby-panel" aria-label="历史存档列表">
+        <div class="lobby-panel-head">
+          <div>
+            <span class="panel-kicker">SAVED WORLDS</span>
+            <h2>历史存档</h2>
+          </div>
+          <span class="save-count-badge" id="saveCountBadge">0 个世界</span>
+        </div>
+
+        <div class="save-empty-state" id="saveEmptyState">
+          <svg class="empty-compass-svg" viewBox="0 0 64 64" width="52" height="52" fill="none" aria-hidden="true">
+            <circle cx="32" cy="32" r="26" stroke="rgba(217,186,119,0.42)" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <circle cx="32" cy="32" r="18" stroke="rgba(214,224,202,0.2)" stroke-width="1"/>
+            <path d="M32 10L37 29L54 32L37 35L32 54L27 35L10 32L27 29Z" fill="rgba(217,186,119,0.22)" stroke="#d9ba77" stroke-width="1.2" stroke-linejoin="round"/>
+            <circle cx="32" cy="32" r="3" fill="#eee8d3"/>
+          </svg>
+          <strong>尚未留下任何世界足迹</strong>
+          <span>在右侧填写名称与种子，创建你的第一个冒险存档。</span>
+        </div>
+
+        <div class="save-list" id="saveList" role="list"></div>
+      </section>
+
+      <!-- 右侧：建立新存档 -->
+      <aside class="start-screen-controls" aria-label="建立新存档">
+        <div class="lobby-panel-head compact">
+          <div>
+            <span class="panel-kicker">NEW EXPEDITION</span>
+            <h2>建立新存档</h2>
+          </div>
+          <span class="lobby-auto-pill">自动存档</span>
+        </div>
+
+        <label class="start-seed-label" for="saveNameInput">
+          存档名称
+          <span>可选 · 留空自动命名</span>
+        </label>
+        <input
+          class="start-seed-input start-name-input"
+          id="saveNameInput"
+          type="text"
+          maxlength="40"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="例如：林间避难所 / 极限挑战"
+          aria-label="存档名称，可选"
+        >
+
+        <fieldset class="start-mode-options">
+          <legend>选择游戏模式</legend>
+          <label class="mode-card" data-mode="survival">
+            <input type="radio" name="gameMode" value="survival" checked>
+            <span class="mode-card-body">
+              <strong class="mode-card-title">生存模式</strong>
+              <span class="mode-card-desc">昼夜交替 · 饥饿呼吸与采集建造</span>
+            </span>
+          </label>
+          <label class="mode-card" data-mode="hardcore">
+            <input type="radio" name="gameMode" value="hardcore">
+            <span class="mode-card-body">
+              <strong class="mode-card-title">极限生存模式</strong>
+              <span class="mode-card-desc">永夜雷雨 · 全生物主动逼近来袭</span>
+            </span>
+          </label>
+          <label class="mode-card" data-mode="creative">
+            <input type="radio" name="gameMode" value="creative">
+            <span class="mode-card-body">
+              <strong class="mode-card-title">创造模式</strong>
+              <span class="mode-card-desc">无敌耐力 · 全物品目录与 5× 疾行</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <label class="start-seed-label" for="seedInput">
+          地图种子
+          <span>可选 · 留空随机生成</span>
+        </label>
+        <input
+          class="start-seed-input"
+          id="seedInput"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="支持中文、英文、数字，无长度限制"
+          aria-label="世界种子，可选，支持中文英文和数字"
+        >
+        <p class="start-seed-hint">中文 / English / 123 · 不输入则由系统随机生成</p>
+        <button class="start-game-button" id="startGameBtn" type="button">建立并进入存档</button>
+      </aside>
     </div>
 
-    <div class="start-screen-controls">
-      <fieldset class="start-mode-options">
-        <legend>游戏模式</legend>
-        <label><input type="radio" name="gameMode" value="survival" checked> 生存模式</label>
-        <label><input type="radio" name="gameMode" value="hardcore"> 极限生存模式</label>
-        <label><input type="radio" name="gameMode" value="creative"> 创造模式</label>
-      </fieldset>
-      <label class="start-seed-label" for="seedInput">
-        世界种子
-        <span>可选 · 留空随机生成</span>
-      </label>
-      <input
-        class="start-seed-input"
-        id="seedInput"
-        type="text"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="支持中文、英文、数字，无长度限制"
-        aria-label="世界种子，可选，支持中文英文和数字"
-      >
-      <p class="start-seed-hint">中文 / English / 123 · 不输入则由系统随机生成</p>
-      <button class="start-game-button" id="startGameBtn" type="button">新游戏</button>
+    <div class="lobby-toast" id="lobbyToast" hidden></div>
+
+    <!-- 历史备份管理与还原弹窗 -->
+    <div class="lobby-modal-overlay" id="backupModal" hidden>
+      <section class="lobby-modal" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle">
+        <div class="lobby-modal-head">
+          <div>
+            <span class="panel-kicker">BACKUPS · SNAPSHOTS</span>
+            <h2 id="backupModalTitle">存档历史备份</h2>
+            <p class="lobby-modal-sub" id="backupModalSubtitle"></p>
+          </div>
+          <div class="lobby-modal-head-actions">
+            <button class="exit-button lobby-btn-accent" id="backupCreateQuickBtn" type="button">立即新增备份</button>
+            <button class="exit-button" id="closeBackupModal" type="button">关闭</button>
+          </div>
+        </div>
+        <div class="backup-empty" id="backupEmpty" hidden>该存档暂无历史备份，点击右上角可创建当前进度快照。</div>
+        <div class="backup-list" id="backupList" role="list"></div>
+      </section>
+    </div>
+
+    <!-- 删除存档二次确认弹窗 -->
+    <div class="lobby-modal-overlay" id="deleteSaveModal" hidden>
+      <section class="lobby-modal lobby-modal-narrow" role="dialog" aria-modal="true" aria-labelledby="deleteSaveTitle">
+        <span class="panel-kicker">DELETE ARCHIVE</span>
+        <h2 id="deleteSaveTitle">确认删除存档？</h2>
+        <p class="lobby-delete-msg" id="deleteSaveMessage"></p>
+        <div class="exit-confirm-actions">
+          <button class="exit-button" id="cancelDeleteSave" type="button">取消</button>
+          <button class="exit-button lobby-btn-danger" id="confirmDeleteSave" type="button">确认删除</button>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -580,6 +696,7 @@
   <script src="js/audio.js?v=20261214" defer></script>
   <script src="js/test-map.js?v=20261214" defer></script>
   <script src="js/caves.js?v=20261214" defer></script>
+  <script src="js/save.js?v=20261214" defer></script>
   <script src="js/game.js?v=20261214" defer></script>
   <script src="js/game-farming.js?v=20261214" defer></script>
   <script src="js/game-map.js?v=20261214" defer></script>

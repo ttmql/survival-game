@@ -279,17 +279,21 @@
       const x = (tx + 0.5) * CONFIG.TILE_SIZE, y = (ty + 0.5) * CONFIG.TILE_SIZE;
       const tiles = [];
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) tiles.push({ tx: tx + dx, ty: ty + dy });
-      const cameraX = this.player.x + (this.player.cameraOffset?.x || 0), cameraY = this.player.y + (this.player.cameraOffset?.y || 0);
+      const camera = this.getCameraCenter
+        ? this.getCameraCenter()
+        : { x: this.player.x + (this.player.cameraOffset?.x || 0), y: this.player.y + (this.player.cameraOffset?.y || 0) };
+      const cameraX = camera.x, cameraY = camera.y;
       const visible = Number.isFinite(worldX) && Number.isFinite(worldY) && Math.abs(x - cameraX) <= CONFIG.VIEW_WIDTH / 2 && Math.abs(y - cameraY) <= CONFIG.VIEW_HEIGHT / 2;
       const isTileExplored = this.explored?.hasTile
         ? this.explored.hasTile(tx, ty)
-        : Boolean(this.explored?.has(this.tileKey(tx, ty)));
+        : Boolean(this.explored?.has(this.tileKey ? this.tileKey(tx, ty) : `${tx},${ty}`));
+      const worldAllowed = visible && (this.cameraLocked !== false || !this.explored || isTileExplored);
       const mapAllowed = Number.isFinite(worldX) && Number.isFinite(worldY) &&
         Math.hypot(x - this.player.x, y - this.player.y) <= CONFIG.MAP_PORTAL_RANGE * CONFIG.TILE_SIZE &&
         isTileExplored;
       return {
         tx, ty, x, y, tiles, origin: { x: this.player.x, y: this.player.y }, radius: CONFIG.TILE_SIZE * 1.5,
-        valid: (fromMap ? mapAllowed : visible) && tiles.some(tile => !this.isGroundBlockedForCreature(tile.tx, tile.ty)),
+        valid: (fromMap ? mapAllowed : worldAllowed) && tiles.some(tile => !this.isGroundBlockedForCreature(tile.tx, tile.ty)),
       };
     },
 
@@ -381,11 +385,15 @@
         const oldX = unit.x, oldY = unit.y;
         unit.x = landing.x; unit.y = landing.y;
         if (unit === this.player) {
-          const cameraX = oldX + (unit.cameraOffset?.x || 0) - unit.x;
-          const cameraY = oldY + (unit.cameraOffset?.y || 0) - unit.y;
-          const duration = Math.min(Wilds.PORTAL_TIMING.CAMERA_RETURN_MAX, Math.max(Wilds.PORTAL_TIMING.CAMERA_RETURN,
-            Math.hypot(cameraX, cameraY) / CONFIG.VIEW_WIDTH * Wilds.PORTAL_TIMING.CAMERA_RETURN));
-          unit.cameraOffset = { x: cameraX, y: cameraY, startX: cameraX, startY: cameraY, age: 0, duration, returning: true };
+          if (this.cameraLocked !== false) {
+            const cameraX = oldX + (unit.cameraOffset?.x || 0) - unit.x;
+            const cameraY = oldY + (unit.cameraOffset?.y || 0) - unit.y;
+            const duration = Math.min(Wilds.PORTAL_TIMING.CAMERA_RETURN_MAX, Math.max(Wilds.PORTAL_TIMING.CAMERA_RETURN,
+              Math.hypot(cameraX, cameraY) / CONFIG.VIEW_WIDTH * Wilds.PORTAL_TIMING.CAMERA_RETURN));
+            unit.cameraOffset = { x: cameraX, y: cameraY, startX: cameraX, startY: cameraY, age: 0, duration, returning: true };
+          } else {
+            unit.cameraOffset = null;
+          }
           this.lastPlayerSafe = { ...landing };
           this.lastStepPosition = { ...landing };
           unit.isDiving = unit.waterDepth === 2; unit.isWading = unit.waterDepth === 1;

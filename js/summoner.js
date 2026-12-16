@@ -60,7 +60,8 @@
       const tx = Math.floor(point.x / TILE), ty = Math.floor(point.y / TILE);
       const x = (tx + 0.5) * TILE, y = (ty + 0.5) * TILE;
       const distance = Math.hypot(x - game.player.x, y - game.player.y);
-      const explored = !fromMap || (game.explored?.hasTile ? game.explored.hasTile(tx, ty) : game.explored.has(game.tileKey(tx, ty)));
+      const requireExplored = fromMap || game.cameraLocked === false;
+      const explored = !requireExplored || !game.explored || (game.explored.hasTile ? game.explored.hasTile(tx, ty) : game.explored.has(game.tileKey ? game.tileKey(tx, ty) : `${tx},${ty}`));
       return { x, y, valid: distance <= SPELLS.teleport.range * TILE && explored && game.player.canOccupy(x, y) };
     }
 
@@ -114,7 +115,7 @@
       const dy = player.y + (player.cameraOffset?.y || 0) - y;
       player.x = x;
       player.y = y;
-      player.cameraOffset = smooth && Math.hypot(dx, dy) > 0
+      player.cameraOffset = game.cameraLocked !== false && smooth && Math.hypot(dx, dy) > 0
         ? { x: dx, y: dy, startX: dx, startY: dy, age: 0, duration: Math.min(1, Math.hypot(dx, dy) / (24 * TILE)), returning: true }
         : null;
       game.lastPlayerSafe = { x, y };
