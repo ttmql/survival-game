@@ -62,7 +62,13 @@
       const distance = Math.hypot(x - game.player.x, y - game.player.y);
       const requireExplored = fromMap || game.cameraLocked === false;
       const explored = !requireExplored || !game.explored || (game.explored.hasTile ? game.explored.hasTile(tx, ty) : game.explored.has(game.tileKey ? game.tileKey(tx, ty) : `${tx},${ty}`));
-      return { x, y, valid: distance <= SPELLS.teleport.range * TILE && explored && game.player.canOccupy(x, y) };
+      const activeVault = game.getActiveSealedVault?.();
+      const vaultAllowed = !activeVault || Boolean(game.isInsideDesertVault?.(activeVault, tx, ty));
+      return {
+        x, y,
+        blockedByVault: !vaultAllowed,
+        valid: vaultAllowed && distance <= SPELLS.teleport.range * TILE && explored && game.player.canOccupy(x, y),
+      };
     }
 
     teleportPreview(point, fromMap) {
@@ -123,10 +129,51 @@
 
     flash(point) {
       if (!point) return false;
-      const { player } = this.game;
+      const { game } = this;
+      const { player } = game;
       const dx = point.x - player.x, dy = point.y - player.y;
       const distance = Math.hypot(dx, dy);
       if (!distance) return false;
+      const sealedVault = game.getActiveSealedVault?.() || null;
+      const touchesUnfinishedVault = Boolean(game.desertVaults?.size) && [...game.desertVaults.values()].some(v => {
+        if (!v || v.state === "cleared") return false;
+        const left = v.tx * TILE - 10, top = v.ty * TILE - 10;
+        const right = (v.tx + v.w) * TILE + 10, bottom = (v.ty + v.h) * TILE + 10;
+        for (let step = 0; step <= 8 * TILE; step += 4) {
+          const sx = player.x + dx / distance * step;
+          const sy = player.y + dy / distance * step;
+          if (sx >= left && sx <= right && sy >= top && sy <= bottom) return true;
+        }
+        return false;
+      });
+      if (sealedVault || touchesUnfinishedVault) {
+        let bestX = player.x, bestY = player.y;
+        let hitWall = false, impactX = player.x, impactY = player.y;
+        for (let step = 1; step <= 8 * TILE; step++) {
+          const x = player.x + dx / distance * step, y = player.y + dy / distance * step;
+          const allowed = !sealedVault || (game.isPointAllowedBySealedVault ? game.isPointAllowedBySealedVault(x, y) : true);
+          const blocked = !allowed || !player.canOccupy(x, y) || Boolean(game.vaultBlocksRayPoint?.(x, y));
+          if (blocked) {
+            hitWall = true;
+            impactX = x;
+            impactY = y;
+            break;
+          }
+          bestX = x;
+          bestY = y;
+        }
+        this.burst("flash", player.x, player.y, 0.35);
+        if (Math.hypot(bestX - player.x, bestY - player.y) >= 1) {
+          this.moveTo(bestX, bestY, false);
+        }
+        this.burst("flash", bestX, bestY, 0.35);
+        if (hitWall) {
+          game.audio?.cue?.("deflect", { x: impactX, y: impactY });
+          game.spawnDesertVfx?.("wall_impact", impactX, impactY);
+          if (sealedVault) game.showToast?.("闪现撞上密室石墙！", 1300);
+        }
+        return true;
+      }
       for (let step = 8 * TILE; step >= 1; step--) {
         const x = player.x + dx / distance * step, y = player.y + dy / distance * step;
         if (!player.canOccupy(x, y)) continue;
@@ -148,6 +195,14 @@
         return false;
       }
       const id = this.selection;
+      const weaponCheck = game.canUseWeaponAction?.(
+        id === "teleport" ? "teleport" : "summoner_" + id,
+        { allowWhileStunned: id === "cleanse" }
+      );
+      if (weaponCheck && !weaponCheck.ok) {
+        game.notifyWeaponBlocked?.(weaponCheck);
+        return false;
+      }
       const target = this.spell.targeted ? this.nearestMob() : null;
       if (this.spell.targeted && !target) {
         game.showToast("5 格内没有可用目标");
@@ -192,7 +247,7 @@
       const { game } = this;
       const plan = this.teleportPlan(point, fromMap);
       if (!plan?.valid) {
-        game.showToast("此处无法传送");
+        game.showToast(plan?.blockedByVault ? "密室封印中，无法选中密室外的位置" : "此处无法传送");
         return false;
       }
       if (fromMap) game.closeMap();
@@ -216,6 +271,9 @@
       if (channel.usesCooldown) {
         if (game.startSkillCooldown) game.startSkillCooldown(channel.itemId, success ? SPELLS.teleport.cooldown : 10);
         else game.setSkillCooldown(channel.itemId, success ? SPELLS.teleport.cooldown : 10);
+      }
+      if (success && game.isPointAllowedBySealedVault && !game.isPointAllowedBySealedVault(channel.target.x, channel.target.y)) {
+        success = false;
       }
       if (success) {
         this.moveTo(channel.target.x, channel.target.y, true);
@@ -247,7 +305,7 @@
       this.time += dt;
       const channel = this.channel;
       if (channel) {
-        if (game.player.portalFrozen) this.finishTeleport(false);
+        if (game.player.portalFrozen || (game.player.stunRemaining || 0) > 0) this.finishTeleport(false);
         else if (this.time + EPSILON >= channel.until) {
           this.finishTeleport(game.player.canOccupy(channel.target.x, channel.target.y));
         } else if (this.time + EPSILON >= channel.nextTone) {

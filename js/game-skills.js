@@ -147,6 +147,12 @@
       this.audio?.field?.accessories(this);
       this.player.maxHealth = CONFIG.HEALTH_MAX + (necklace ? Wilds.ITEMS[necklace.itemId].healthBonus : 0);
       this.player.health = Math.min(this.player.health, this.player.maxHealth);
+      if (!this.passiveSlot("illusion") && this.playerDisguise) {
+        this.playerDisguise = null;
+        if (this.activeGamePanel?.() === "illusion") this.closeGamePanel?.("illusion");
+      }
+      this.player.infiniteOxygen = Boolean(this.passiveSlot("oxygen"));
+      if (this.player.infiniteOxygen) this.player.oxygen = this.player.maxOxygen;
       this.refreshAccessoryStatus();
     },
 
@@ -176,13 +182,19 @@
       for (const stack of this.inventory.accessories) {
         if (!stack) continue;
         const effect = Wilds.ITEMS[stack.itemId].passive;
-        if (effect === "health" || (effect === "light" && !sleep)) this.wearAccessory(stack, dt);
+        if (effect === "health" || effect === "illusion" || effect === "oxygen" || (effect === "light" && !sleep)) this.wearAccessory(stack, dt);
       }
       if (this.backpackOpen) this.refreshAccessoryStatus();
     },
 
     castGoldSlash(gear) {
-      if (this.player.portalFrozen || this.skillCooldownRemaining(gear.stack) > 0) return false;
+      if (this.player.portalFrozen) return false;
+      const weaponCheck = this.canUseWeaponAction?.("goldSlash");
+      if (weaponCheck && !weaponCheck.ok) {
+        this.notifyWeaponBlocked?.(weaponCheck);
+        return false;
+      }
+      if (this.skillCooldownRemaining(gear.stack) > 0) return false;
       const { tileX, tileY, facing } = this.player;
       const [dx, dy] = ({ up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] })[facing];
       const size = CONFIG.TILE_SIZE;
@@ -200,7 +212,13 @@
     },
 
     useMiningSkill(gear) {
-      if (this.player.portalFrozen || !this.pointerInside || this.skillCooldownRemaining(gear.stack) > 0) return;
+      if (this.player.portalFrozen || !this.pointerInside) return false;
+      const weaponCheck = this.canUseWeaponAction?.(gear.item.skill === "waterJet" ? "waterJet" : "harvest");
+      if (weaponCheck && !weaponCheck.ok) {
+        this.notifyWeaponBlocked?.(weaponCheck);
+        return false;
+      }
+      if (this.skillCooldownRemaining(gear.stack) > 0) return false;
       const point = this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY);
       if (!point) return;
       if (gear.item.skill === "waterJet") {
@@ -212,14 +230,16 @@
       const type = gear.item.toolType, radius = type === "shovel" ? 2 : 1;
       let worked = false;
       for (let tx = cx - radius; tx <= cx + radius; tx++) for (let ty = cy - radius; ty <= cy + radius; ty++) {
-        const t = this.miningTargetAt(tx, ty, undefined, gear.item);
-        if (!t) continue;
         if (type === "hoe") {
           const key = this.tileKey(tx, ty);
-          if (t.kind !== "dirt" || this.farm.has(key)) continue;
+          if (!this.withinRange(tx, ty, MINING_RANGE) || this.world.entranceAt?.(tx, ty) ||
+              this.world.terrainAt(tx, ty) !== TERRAIN.GRASS ||
+              this.world.featureAt(tx, ty) !== Wilds.FEATURE.NONE ||
+              this.objectsAt(tx, ty).length || this.farm.has(key)) continue;
           this.farm.set(key, { tx, ty, soil: true, wet: false, dryAge: 0 });
         } else {
-          if (MINING_RULES[t.kind]?.tool !== type) continue;
+          const t = this.miningTargetAt(tx, ty, undefined, gear.item);
+          if (!t || MINING_RULES[t.kind]?.tool !== type) continue;
           this.finishMining(t, true);
         }
         worked = true;
@@ -270,6 +290,7 @@
         } else this.damageMob(mob, 10);
       }
       this.waterJet = { x, y, endX: x + dx * length, endY: y + dy * length, life: 0.32 };
+      this.lastRangedShotAt = performance.now();
       this.audio?.cue?.("jet");
       return true;
     },
@@ -291,20 +312,36 @@
       const mapAllowed = Number.isFinite(worldX) && Number.isFinite(worldY) &&
         Math.hypot(x - this.player.x, y - this.player.y) <= CONFIG.MAP_PORTAL_RANGE * CONFIG.TILE_SIZE &&
         isTileExplored;
+      const activeVault = this.getActiveSealedVault?.() || null;
+      const inAllowedArea = !activeVault || Boolean(this.isInsideDesertVault?.(activeVault, tx, ty));
       return {
         tx, ty, x, y, tiles, origin: { x: this.player.x, y: this.player.y }, radius: CONFIG.TILE_SIZE * 1.5,
-        valid: (fromMap ? mapAllowed : worldAllowed) && tiles.some(tile => !this.isGroundBlockedForCreature(tile.tx, tile.ty)),
+        blockedByVault: !inAllowedArea,
+        valid: inAllowedArea && (fromMap ? mapAllowed : worldAllowed) && tiles.some(tile => !this.isGroundBlockedForCreature(tile.tx, tile.ty)),
       };
     },
 
     startPortal(fromMap = false, equipped = this.getEquippedSkills().find(skill => skill.item.skill === "portal")) {
       if (!equipped || this.isDead || this.paused || this.sleeping || this.player.portalFrozen ||
         (fromMap ? this.activeGamePanel() !== "map" : !this.canUseWorldInput() || !this.pointerInside)) return false;
+      const weaponCheck = this.canUseWeaponAction?.("portal", { allowSameChannel: true });
+      if (weaponCheck && !weaponCheck.ok) {
+        this.notifyWeaponBlocked?.(weaponCheck);
+        return false;
+      }
       if (this.skillCooldownRemaining(equipped.stack) > 0) { this.showToast("传送法阵冷却中"); return false; }
       const point = fromMap ? this.mapPortalTarget : this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY);
       if (!point) return false;
       const target = this.portalPlan(point.x, point.y, fromMap);
-      if (!target.valid) { this.showToast("此处无法生成虫洞"); return false; }
+      if (!target.valid) {
+        const activeVault = this.getActiveSealedVault?.();
+        if (activeVault && !this.isInsideDesertVault?.(activeVault, target.tx, target.ty)) {
+          this.showToast("密室封印中，无法选中密室外的位置");
+        } else {
+          this.showToast("此处无法生成虫洞");
+        }
+        return false;
+      }
       if (fromMap) this.closeMap();
       const cast = {
         id: (this.portalSequence = (this.portalSequence || 0) + 1),
@@ -347,10 +384,18 @@
     },
 
     portalLanding(unit, desired, end, reserved) {
-      const free = (x, y) => this.portalGroundClear(unit, x, y) &&
+      const activeVault = this.getActiveSealedVault?.() || null;
+      const vaultAllows = (x, y) => {
+        if (!activeVault) return true;
+        if (unit === this.player && typeof this.isPointAllowedBySealedVault === "function") {
+          return this.isPointAllowedBySealedVault(x, y);
+        }
+        return Boolean(this.isInsideDesertVault?.(activeVault, Math.floor(x / CONFIG.TILE_SIZE), Math.floor(y / CONFIG.TILE_SIZE)));
+      };
+      const free = (x, y) => vaultAllows(x, y) && this.portalGroundClear(unit, x, y) &&
         !reserved.some(other => Math.hypot(other.x - x, other.y - y) < 10);
       // Preserve even very close original formations; only fixtures may displace an exact offset.
-      if (this.portalGroundClear(unit, desired.x, desired.y)) return desired;
+      if (vaultAllows(desired.x, desired.y) && this.portalGroundClear(unit, desired.x, desired.y)) return desired;
       const cx = Math.floor(end.x / CONFIG.TILE_SIZE), cy = Math.floor(end.y / CONFIG.TILE_SIZE);
       // The destination's nine cells and their immediate neighbours come first.
       // If construction changed during preparation, search further without walking through walls.
@@ -403,9 +448,10 @@
           const tx = Math.floor(unit.x / CONFIG.TILE_SIZE), ty = Math.floor(unit.y / CONFIG.TILE_SIZE);
           const water = this.world.terrainAt(tx, ty) === TERRAIN.OCEAN;
           const deep = water && (this.world.waterDepthAt?.(tx, ty) ?? 2) === 2 && !this.hasWaterSupport(tx, ty);
+          const amphibious = Boolean(unit.amphibious || unit.type === "turtle");
           unit.deepWaterEscape = !unit.aquatic && deep;
-          unit.portalLandEscape = Boolean(unit.aquatic && !deep);
-          unit.beached = Boolean(unit.aquatic && !water);
+          unit.portalLandEscape = !amphibious && Boolean(unit.aquatic && !deep);
+          unit.beached = !amphibious && Boolean(unit.aquatic && !water);
           if (unit.beached) { unit.moving = false; unit.aggro = false; }
         }
       }
@@ -487,6 +533,11 @@
 
     startHolyGun(equipped = this.getEquippedSkills().find(skill => skill.item.skill === "culling")) {
       if (!equipped || this.player.portalFrozen || !this.canUseWorldInput()) return false;
+      const weaponCheck = this.canUseWeaponAction?.("culling", { allowSameChannel: true });
+      if (weaponCheck && !weaponCheck.ok) {
+        this.notifyWeaponBlocked?.(weaponCheck);
+        return false;
+      }
       if (this.skillCooldownRemaining(equipped.stack) > 0) { this.showToast("圣枪洗礼冷却中"); return false; }
       if (!this.pointerInside) { this.showToast("将鼠标移到游戏画面内瞄准"); return false; }
       (this.activeVolleyCasts ||= []).push({ age: 0, index: 0, times: this.cullingTimes() });
@@ -510,6 +561,10 @@
         if (changed) this.renderInventory();
       }
       if (!this.activeVolleyCasts?.length) return;
+      if (this.player?.stunRemaining > 0) {
+        this.interruptPlayerSkills?.("stun");
+        return;
+      }
       const target = this.getPointerWorldPosition(this.pointerClientX, this.pointerClientY);
       for (const cast of this.activeVolleyCasts) {
         cast.age += dt;

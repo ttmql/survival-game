@@ -6,6 +6,7 @@
     OCEAN: 0,
     GRASS: 1,
     ROCK: 2, LAVA: 3, BEDROCK: 4,
+    DESERT: 5,
   });
 
   // Features are solid ground fixtures by default. Embedded resources such
@@ -42,8 +43,57 @@
     TREE: 1,
     COAL: 2,
     SILICA: 3, BEDROCK: 4, ...Object.fromEntries(MINERALS.map(m=>[m.id.toUpperCase(),m.feature])),
+    CACTUS: 15,
+    BIRCH_TREE: 16,
+    PINE_TREE: 17,
+    APPLE_TREE: 18,
+    WILD_MUSHROOM: 19,
+    FLOWER_CACTUS: 20,
+    PRICKLY_PEAR: 21,
+    DATE_PALM: 22,
+    DESERT_ALOE: 23,
+    MEDIUM_SEAGRASS: 24,
+    LARGE_SEAGRASS: 25,
   });
-  const PASSABLE_FEATURES = Object.freeze([FEATURE.COAL, FEATURE.SILICA, ...MINERALS.map(m=>m.feature)]);
+  const PASSABLE_FEATURES = Object.freeze([
+    FEATURE.COAL,
+    FEATURE.SILICA,
+    FEATURE.WILD_MUSHROOM,
+    FEATURE.MEDIUM_SEAGRASS,
+    FEATURE.LARGE_SEAGRASS,
+    ...MINERALS.map(m=>m.feature),
+  ]);
+  const GRASS_PLANT_FEATURES = Object.freeze([
+    FEATURE.TREE,
+    FEATURE.BIRCH_TREE,
+    FEATURE.PINE_TREE,
+    FEATURE.APPLE_TREE,
+    FEATURE.WILD_MUSHROOM,
+  ]);
+  const TREE_FEATURES = Object.freeze([
+    FEATURE.TREE,
+    FEATURE.BIRCH_TREE,
+    FEATURE.PINE_TREE,
+    FEATURE.APPLE_TREE,
+    FEATURE.DATE_PALM,
+  ]);
+  const CACTUS_FEATURES = Object.freeze([
+    FEATURE.CACTUS,
+    FEATURE.FLOWER_CACTUS,
+    FEATURE.PRICKLY_PEAR,
+  ]);
+  const DESERT_PLANT_FEATURES = Object.freeze([
+    FEATURE.CACTUS,
+    FEATURE.FLOWER_CACTUS,
+    FEATURE.PRICKLY_PEAR,
+    FEATURE.DATE_PALM,
+    FEATURE.DESERT_ALOE,
+  ]);
+  const isTreeFeature = (feature) => TREE_FEATURES.includes(feature);
+  const isCactusFeature = (feature) => CACTUS_FEATURES.includes(feature);
+  const isGrassPlantFeature = (feature) => GRASS_PLANT_FEATURES.includes(feature);
+  const isDesertPlantFeature = (feature) => DESERT_PLANT_FEATURES.includes(feature);
+  const isSeagrassFeature = (feature) => feature === FEATURE.MEDIUM_SEAGRASS || feature === FEATURE.LARGE_SEAGRASS;
   const featureBlocksMovement = (feature) =>
     feature !== FEATURE.NONE && !PASSABLE_FEATURES.includes(feature);
 
@@ -59,6 +109,7 @@
     CACHE_LIMIT: 192,
     // Natural population searches and distant-entity cleanup share this radius.
     MOB_ACTIVE_RADIUS: 50,
+    MONSTER_APPROACH_RADIUS: 35,
     MAP_PORTAL_RANGE: 60,
     // Per-seed calibration: sample this many points to pin the ocean/rock
     // cut-offs so the target terrain ratios hold regardless of the seed.
@@ -103,7 +154,7 @@
       id: TERRAIN.GRASS,
       key: "grass",
       name: "草地",
-      percent: 50,
+      percent: 30,
       uiColor: "#95b873",
     }),
     [TERRAIN.ROCK]: Object.freeze({
@@ -113,10 +164,17 @@
       percent: 30,
       uiColor: "#b2aa9b",
     }),
+    [TERRAIN.DESERT]: Object.freeze({
+      id: TERRAIN.DESERT,
+      key: "desert",
+      name: "沙漠",
+      percent: 20,
+      uiColor: "#e2c36b",
+    }),
   });
 
-  // The order the player asked for: rock, grass, ocean.
-  const TERRAIN_ORDER = Object.freeze([TERRAIN.ROCK, TERRAIN.GRASS, TERRAIN.OCEAN]);
+  // Terrain legend display order: desert, rock, grass, ocean.
+  const TERRAIN_ORDER = Object.freeze([TERRAIN.DESERT, TERRAIN.ROCK, TERRAIN.GRASS, TERRAIN.OCEAN]);
 
   // Share the actual silhouette between drawing and gaze detection (no tile-sized hitbox).
   const ENDERMAN_PARTS = Object.freeze([
@@ -145,6 +203,15 @@
     TERRAIN,
     FEATURE,
     MINERALS, PASSABLE_FEATURES,
+    GRASS_PLANT_FEATURES,
+    TREE_FEATURES,
+    CACTUS_FEATURES,
+    DESERT_PLANT_FEATURES,
+    isTreeFeature,
+    isCactusFeature,
+    isGrassPlantFeature,
+    isDesertPlantFeature,
+    isSeagrassFeature,
     featureBlocksMovement,
     TERRAIN_META,
     TERRAIN_ORDER,

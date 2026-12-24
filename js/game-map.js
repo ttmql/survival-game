@@ -230,29 +230,243 @@
     },
 
     drawMapFeature(ctx, tx, ty, x, y, size, feature = this.world.featureAt(tx, ty)) {
+      const plantStyle = feature === FEATURE.TREE ? ["#2f5731", "#4c8248"]
+        : feature === FEATURE.BIRCH_TREE ? ["#6a8530", "#c2e069"]
+        : feature === FEATURE.PINE_TREE ? ["#1c4230", "#326e4e"]
+        : feature === FEATURE.APPLE_TREE ? ["#335e2f", "#e04c4c"]
+        : feature === FEATURE.WILD_MUSHROOM ? ["#d63a49", "#fff2e0"]
+        : feature === FEATURE.DATE_PALM ? ["#6e4b20", "#6da847"]
+        : feature === FEATURE.CACTUS ? ["#2f7d3a", "#5ec968"]
+        : feature === FEATURE.FLOWER_CACTUS ? ["#2f7d3a", "#ff728c"]
+        : feature === FEATURE.PRICKLY_PEAR ? ["#35733e", "#87c963"]
+        : feature === FEATURE.DESERT_ALOE ? ["#2d7850", "#7ee098"]
+        : null;
+      if (plantStyle) {
+        const inset = Math.max(1, Math.floor(size / 4));
+        ctx.fillStyle = plantStyle[0];
+        ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+        if (size >= 6) {
+          ctx.fillStyle = plantStyle[1];
+          ctx.fillRect(x + inset + 1, y + inset + 1, Math.max(1, size - 2 * inset - 2), Math.max(1, size - 2 * inset - 2));
+        }
+        return;
+      }
       const color = ORE_COLORS.get(feature);
       if (color) {
         const inset = Math.max(1, Math.floor(size / 4));
         ctx.fillStyle = color;
         ctx.fillRect(x + inset, y + inset, size - 2 * inset, size - 2 * inset);
-        return;
       }
+    },
+
+    drawMapEntrance(ctx, tx, ty, x, y, size) {
       const door = this.world.entranceAt?.(tx, ty);
       if (!door) return;
       ctx.save();
-      ctx.fillStyle = "#15101c";
+      const isWell = door.kind === "desert_well";
+      ctx.fillStyle = isWell ? "#124256" : "#15101c";
       ctx.fillRect(x - 2, y - 2, size + 4, size + 4);
       ctx.font = "bold 9px monospace";
-      ctx.fillStyle = "#ffe191";
+      ctx.fillStyle = isWell ? "#70e8ff" : "#ffe191";
       ctx.textAlign = "center";
-      ctx.fillText(String(door.to), x + size / 2, y + size / 2 + 3);
+      ctx.fillText(isWell ? "W" : String(door.to), x + size / 2, y + size / 2 + 3);
       ctx.restore();
+    },
+
+    drawMapFarmPlot(ctx, plot, x, y, size) {
+      if (!plot) return;
+      const big = size >= 6;
+      if (plot.soil) {
+        ctx.fillStyle = plot.wet ? "#4b3420" : "#7e5a38";
+        ctx.fillRect(x, y, size, size);
+        ctx.fillStyle = plot.wet ? "#352314" : "#614326";
+        if (big) {
+          ctx.fillRect(x, y + 2, size, 1);
+          ctx.fillRect(x, y + 5, size, 1);
+        } else {
+          ctx.fillRect(x, y + Math.floor(size / 2), size, 1);
+        }
+      }
+      if (plot.crop) {
+        const mature = (plot.growth || 0) >= 3;
+        const color = plot.crop === "wheat"
+          ? (mature ? "#e8c654" : "#7ec452")
+          : plot.crop === "rice"
+            ? (mature ? "#d8cc62" : "#6dbf5e")
+            : "#4ea148";
+        const inset = big ? 2 : 1;
+        ctx.fillStyle = color;
+        ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+      }
+    },
+
+    drawMapTileFixtures(ctx, objects, x, y, size, pass) {
+      if (!objects?.length) return;
+      const big = size >= 6;
+      const mid = Math.floor(size / 2);
+      if (pass === "floor") {
+        for (const obj of objects) {
+          const t = obj.type;
+          if (t === "wood_floor") {
+            ctx.fillStyle = obj.itemId === "marble_floor" ? "#e8e7dc" : "#9d7448";
+            ctx.fillRect(x, y, size, size);
+            if (big) {
+              ctx.fillStyle = obj.itemId === "marble_floor" ? "#c9c8bd" : "#7d5934";
+              ctx.fillRect(x, y + size - 1, size, 1);
+            }
+          } else if (t === "desert_floor") {
+            if (obj.floorStyle === "vault_carpet") {
+              ctx.fillStyle = "#a62330";
+              ctx.fillRect(x, y, size, size);
+              if (big) {
+                ctx.fillStyle = "#f2c85c";
+                ctx.fillRect(x + 1, y + 1, size - 2, 1);
+              }
+            } else if (obj.altarStyle) {
+              ctx.fillStyle = "#d9a438";
+              ctx.fillRect(x, y, size, size);
+              ctx.fillStyle = "#245580";
+              const inset = big ? 2 : 1;
+              ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+            } else {
+              ctx.fillStyle = "#e6bc5a";
+              ctx.fillRect(x, y, size, size);
+              if (big) {
+                ctx.fillStyle = "#be8f32";
+                ctx.fillRect(x, y + size - 1, size, 1);
+              }
+            }
+          } else if (t === "driftwood") {
+            ctx.fillStyle = "#8d6d48";
+            ctx.fillRect(x, y, size, size);
+          } else if (t === "acupressure_mat") {
+            ctx.fillStyle = "#3f8f47";
+            ctx.fillRect(x, y, size, size);
+            ctx.fillStyle = "#d7e3eb";
+            if (big) {
+              ctx.fillRect(x + 2, y + 2, 1, 1);
+              ctx.fillRect(x + size - 3, y + 2, 1, 1);
+              ctx.fillRect(x + 2, y + size - 3, 1, 1);
+              ctx.fillRect(x + size - 3, y + size - 3, 1, 1);
+            } else {
+              ctx.fillRect(x + 1, y + 1, 2, 2);
+            }
+          }
+        }
+        return;
+      }
+
+      let hasTorch = false;
+      let roofColor = null;
+      let roofBorder = null;
+      for (const obj of objects) {
+        const t = obj.type;
+        if (t === "torch") { hasTorch = true; continue; }
+        if (t === "roof") { roofColor = "rgba(110, 74, 44, 0.34)"; roofBorder = "rgba(74, 47, 26, 0.55)"; continue; }
+        if (t === "desert_roof") { roofColor = "rgba(218, 168, 66, 0.34)"; roofBorder = "rgba(145, 99, 24, 0.55)"; continue; }
+        if (t === "wall") {
+          ctx.fillStyle = "#545049"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#b4aea0"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+        } else if (t === "dungeon_wall") {
+          ctx.fillStyle = "#332842"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#6c5a82"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+        } else if (t === "desert_wall") {
+          ctx.fillStyle = "#6e4911"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#c98f2b"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+        } else if (t === "desert_pillar") {
+          ctx.fillStyle = "#6e4911"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#f0ca63"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+        } else if (t === "wood_door" || t === "desert_door") {
+          const dark = t === "desert_door" ? "#6e4911" : "#4a2e16";
+          const body = t === "desert_door" ? "#e3ae3e" : "#b3733b";
+          if (obj.open) {
+            ctx.fillStyle = dark;
+            ctx.fillRect(x, y, big ? 2 : 1, size);
+          } else {
+            ctx.fillStyle = dark; ctx.fillRect(x, y, size, size);
+            ctx.fillStyle = body; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+            if (big) {
+              ctx.fillStyle = "#ffe587";
+              ctx.fillRect(x + size - 3, y + mid, 1, 1);
+            }
+          }
+        } else if (t === "wood_fence" || t === "fence_gate") {
+          ctx.fillStyle = t === "fence_gate" ? "#d6a468" : "#9c7040";
+          ctx.fillRect(x, y + Math.max(1, mid - 1), size, big ? 2 : 1);
+          ctx.fillRect(x + Math.max(1, mid - 1), y, big ? 2 : 1, size);
+        } else if (t === "workbench") {
+          ctx.fillStyle = "#c47e3e"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+          ctx.fillStyle = "#e8dec0"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), big ? 2 : 1);
+        } else if (t === "storage_chest") {
+          ctx.fillStyle = "#9c5d27"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+          ctx.fillStyle = "#f0c44d";
+          ctx.fillRect(x + mid - (big ? 1 : 0), y + mid - (big ? 1 : 0), big ? 2 : 1, big ? 2 : 1);
+        } else if (t === "furnace") {
+          ctx.fillStyle = "#69686e"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+          ctx.fillStyle = "#ff8029";
+          ctx.fillRect(x + mid - (big ? 1 : 0), y + size - (big ? 3 : 2), big ? 2 : 1, big ? 2 : 1);
+        } else if (t === "bed") {
+          ctx.fillStyle = "#c93e3e"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+          ctx.fillStyle = "#f0ece0"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), big ? 2 : 1);
+        } else if (t === "stele") {
+          ctx.fillStyle = "#8ba4b5"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+          ctx.fillStyle = "#dcecf7"; ctx.fillRect(x + (big ? 2 : 1), y + (big ? 2 : 1), Math.max(1, size - (big ? 4 : 2)), Math.max(1, size - (big ? 4 : 2)));
+        } else if (t === "respawn_stele") {
+          if (!obj.active) {
+            ctx.fillStyle = "#768794"; ctx.fillRect(x + 1, y + 1, Math.max(1, size - 2), Math.max(1, size - 2));
+          }
+        } else if (t === "desert_totem") {
+          ctx.fillStyle = obj.activated ? "#ffdf59" : "#b88424";
+          ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = obj.activated ? "#fff9cc" : "#1b4973";
+          const inset = big ? 2 : 1;
+          ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+        } else if (t === "monster_cage") {
+          ctx.fillStyle = "#2d1f3d"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#d751ff";
+          const inset = big ? 2 : 1;
+          ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+        } else if (t === "weather_forecaster") {
+          ctx.fillStyle = "#c9963b"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#48b6e6";
+          const inset = big ? 2 : 1;
+          ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+        } else if (t === "floor_lantern") {
+          ctx.fillStyle = "#473019"; ctx.fillRect(x, y, size, size);
+          ctx.fillStyle = "#ffdf6b";
+          const inset = big ? 2 : 1;
+          ctx.fillRect(x + inset, y + inset, Math.max(1, size - 2 * inset), Math.max(1, size - 2 * inset));
+        }
+      }
+
+      if (roofColor) {
+        ctx.fillStyle = roofColor;
+        ctx.fillRect(x, y, size, size);
+        if (big) {
+          ctx.strokeStyle = roofBorder;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+        }
+      }
+      if (hasTorch) {
+        ctx.fillStyle = "#ffba3b";
+        if (big) {
+          ctx.fillRect(x + mid - 1, y + mid - 1, 3, 3);
+          ctx.fillStyle = "#fff6b3";
+          ctx.fillRect(x + mid, y + mid, 1, 1);
+        } else {
+          ctx.fillRect(x + 1, y + 1, 2, 2);
+        }
+      }
     },
 
     mapColorAt(tx, ty) {
       const terrain = this.world.terrainAt(tx, ty);
       if (terrain === TERRAIN.LAVA) return "#ff6122";
       if (terrain === TERRAIN.BEDROCK) return "#252430";
+      if (terrain === TERRAIN.DESERT) {
+        return this.world.isDesertRockAt?.(tx, ty) ? "#a87b33" : (MAP_COLORS.desert || "#d9b562");
+      }
       if (terrain === TERRAIN.OCEAN) return MAP_COLORS.ocean;
       if (terrain === TERRAIN.GRASS) return MAP_COLORS.grass;
       if (terrain === TERRAIN.ROCK) return MAP_COLORS.rock;
@@ -291,6 +505,8 @@
       baseCtx.fillStyle = MAP_COLORS.unknown;
       baseCtx.fillRect(0, 0, width, height);
 
+      const hasFixtures = Boolean(this.placedObjectTiles?.size && typeof this.objectsAt === "function");
+      const hasFarm = Boolean(this.farm?.size);
       for (let row = 0; row < rows; row += 1) {
         const ty = originY + row;
         const y = row * scale;
@@ -302,12 +518,16 @@
           const x = col * scale;
           baseCtx.fillRect(x, y, scale, scale);
 
+          if (hasFarm) {
+            const plot = this.farm.get(tx + "," + ty);
+            if (plot) this.drawMapFarmPlot(baseCtx, plot, x, y, scale);
+          }
+          const objects = hasFixtures ? this.objectsAt(tx, ty) : null;
+          if (objects?.length) this.drawMapTileFixtures(baseCtx, objects, x, y, scale, "floor");
           const feature = this.world.featureAt(tx, ty);
           this.drawMapFeature(baseCtx, tx, ty, x, y, scale, feature);
-          if (feature === FEATURE.TREE) {
-            baseCtx.fillStyle = "#2f5731";
-            baseCtx.fillRect(x + 1, y + 1, 2, 2);
-          }
+          if (objects?.length) this.drawMapTileFixtures(baseCtx, objects, x, y, scale, "overlay");
+          this.drawMapEntrance(baseCtx, tx, ty, x, y, scale);
         }
       }
     },
@@ -328,6 +548,8 @@
       const exploredVersion = typeof this.explored?.version === "number"
         ? this.explored.version : (this.explored?.size || 0);
       const terrainVersion = this.mapTerrainVersion || 0;
+      const farmVersion = typeof this.farm?.version === "number"
+        ? this.farm.version : (this.farm?.size || 0);
 
       if (!this.minimapBaseCanvas && typeof document !== "undefined") {
         this.minimapBaseCanvas = document.createElement("canvas");
@@ -348,10 +570,11 @@
           prev.originX !== originX ||
           prev.originY !== originY ||
           prev.exploredVersion !== exploredVersion ||
-          prev.terrainVersion !== terrainVersion;
+          prev.terrainVersion !== terrainVersion ||
+          prev.farmVersion !== farmVersion;
         if (dirty) {
           this.drawMinimapTerrain(this.minimapBaseCtx, width, height, originX, originY, scale);
-          this.minimapBaseState = { world: this.world, originX, originY, exploredVersion, terrainVersion };
+          this.minimapBaseState = { world: this.world, originX, originY, exploredVersion, terrainVersion, farmVersion };
         }
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(this.minimapBaseCanvas, 0, 0);
@@ -480,6 +703,8 @@
       const cols = Math.ceil(width / scale) + 1;
       const rows = Math.ceil(height / scale) + 1;
 
+      const hasFixtures = Boolean(this.placedObjectTiles?.size && typeof this.objectsAt === "function");
+      const hasFarm = Boolean(this.farm?.size);
       for (let row = 0; row < rows; row += 1) {
         const ty = firstY + row;
         const y = Math.round((ty - camY) * scale);
@@ -490,7 +715,15 @@
           const x = Math.round((tx - camX) * scale);
           baseCtx.fillStyle = this.mapColorAt(tx, ty);
           baseCtx.fillRect(x, y, scale, scale);
+          if (hasFarm) {
+            const plot = this.farm.get(tx + "," + ty);
+            if (plot) this.drawMapFarmPlot(baseCtx, plot, x, y, scale);
+          }
+          const objects = hasFixtures ? this.objectsAt(tx, ty) : null;
+          if (objects?.length) this.drawMapTileFixtures(baseCtx, objects, x, y, scale, "floor");
           this.drawMapFeature(baseCtx, tx, ty, x, y, scale);
+          if (objects?.length) this.drawMapTileFixtures(baseCtx, objects, x, y, scale, "overlay");
+          this.drawMapEntrance(baseCtx, tx, ty, x, y, scale);
         }
       }
     },
@@ -505,6 +738,8 @@
       const exploredVersion = typeof this.explored?.version === "number"
         ? this.explored.version : (this.explored?.size || 0);
       const terrainVersion = this.mapTerrainVersion || 0;
+      const farmVersion = typeof this.farm?.version === "number"
+        ? this.farm.version : (this.farm?.size || 0);
 
       if (!this.worldMapBaseCanvas && typeof document !== "undefined") {
         this.worldMapBaseCanvas = document.createElement("canvas");
@@ -525,7 +760,8 @@
           prev.camX !== this.mapCamX ||
           prev.camY !== this.mapCamY ||
           prev.exploredVersion !== exploredVersion ||
-          prev.terrainVersion !== terrainVersion;
+          prev.terrainVersion !== terrainVersion ||
+          prev.farmVersion !== farmVersion;
         if (dirty) {
           this.drawBigMapTerrain(this.worldMapBaseCtx, width, height, this.mapCamX, this.mapCamY, scale);
           this.worldMapBaseState = {
@@ -534,6 +770,7 @@
             camY: this.mapCamY,
             exploredVersion,
             terrainVersion,
+            farmVersion,
           };
         }
         ctx.imageSmoothingEnabled = false;

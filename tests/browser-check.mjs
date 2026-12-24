@@ -28,14 +28,15 @@ function check(name, condition, detail) {
 
 const STATE_EXPRESSION = `(() => {
   const g = window.wildsGame;
-  const counts = { ocean: 0, grass: 0, rock: 0 };
+  const counts = { ocean: 0, grass: 0, rock: 0, desert: 0 };
   const features = { tree: 0, coal: 0 };
-  const names = ["ocean", "grass", "rock"];
+  const names = { 0: "ocean", 1: "grass", 2: "rock", 3: "lava", 4: "bedrock", 5: "desert" };
   for (let y = g.player.tileY - 7; y <= g.player.tileY + 7; y += 1) {
     for (let x = g.player.tileX - 12; x <= g.player.tileX + 12; x += 1) {
-      counts[names[g.world.terrainAt(x, y)]] += 1;
+      const n = names[g.world.terrainAt(x, y)];
+      if (n) counts[n] = (counts[n] || 0) + 1;
       const feature = g.world.featureAt(x, y);
-      if (feature === 1) features.tree += 1;
+      if (Wilds.isTreeFeature(feature)) features.tree += 1;
       else if (feature === 2) features.coal += 1;
     }
   }
@@ -670,6 +671,76 @@ try {
     return { removedFromDom: true, leftBackupsCount: leftBackups.length };
   })()`);
   check("deleting save confirms backup count, removes card and cascades backup deletion", Boolean(deletePrompt?.includes("2 份历史备份") && deletedResult?.removedFromDom && deletedResult?.leftBackupsCount === 0), JSON.stringify({ deletePrompt, deletedResult }));
+
+  const scrollLobbyCheck = await waitUntil(`(async () => {
+    const ids = [];
+    for (let i = 1; i <= 6; i++) {
+      const id = 'scroll-check-' + i;
+      ids.push(id);
+      await Wilds.SaveStore.putSave({
+        id,
+        name: '滚动测试存档 ' + i,
+        mode: i % 3 === 0 ? 'creative' : i % 2 === 0 ? 'hardcore' : 'survival',
+        seedText: '12345678',
+        updatedAt: Date.now() - i * 1000,
+        summary: { day: i, timeText: '12:00', phaseLabel: '白天', depth: 0, exploredCount: 100 * i, backupCount: 0 },
+        snapshot: { clock: { day: i, time: 43200 }, player: { health: 100 } },
+      });
+    }
+    await wildsGame.refreshSaveLobby();
+    const list = document.getElementById('saveList');
+    if (!list) return null;
+    const cards = [...list.querySelectorAll('.save-card')];
+    const buttonsIntact = cards.every((card) => {
+      const cr = card.getBoundingClientRect();
+      const acts = card.querySelector('.save-card-actions');
+      return acts && acts.getBoundingClientRect().bottom <= cr.bottom + 1;
+    });
+    const overflows = list.scrollHeight > list.clientHeight;
+    list.scrollTop = list.scrollHeight;
+    const scrolledDown = list.scrollTop > 0;
+    for (const id of ids) await Wilds.SaveStore.deleteSave(id);
+    await wildsGame.refreshSaveLobby();
+    return { count: cards.length, buttonsIntact, overflows, scrolledDown };
+  })()`);
+  check("save lobby scrolls with mouse wheel when multiple saves overflow without clipping card buttons", Boolean(scrollLobbyCheck && scrollLobbyCheck.count >= 6 && scrollLobbyCheck.buttonsIntact && scrollLobbyCheck.overflows && scrollLobbyCheck.scrolledDown), JSON.stringify(scrollLobbyCheck));
+
+  await clickSelector("#startGameBtn");
+  const bossUiCheck = await waitUntil(`(() => {
+    const g = window.wildsGame;
+    if (!g.started) return null;
+    const banner = document.getElementById('bossBanner');
+    const bar = document.getElementById('bossBar');
+    const fill = document.getElementById('bossBarFill');
+    const vp = document.getElementById('viewport');
+    const bannerDisplay = getComputedStyle(banner).display;
+    const barDisplay = getComputedStyle(bar).display;
+    bar.hidden = false;
+    const barRect = bar.getBoundingClientRect();
+    const vpRect = vp.getBoundingClientRect();
+    const fillBg = getComputedStyle(fill).backgroundImage;
+    bar.hidden = true;
+    return {
+      bannerHidden: banner.hidden,
+      bannerDisplay,
+      barDisplay,
+      barWidth: Math.round(barRect.width),
+      vpWidth: Math.round(vpRect.width),
+      fillBg,
+    };
+  })()`);
+  check(
+    "boss banner/bar stay hidden on start and boss bar spans full viewport width in red when shown",
+    Boolean(
+      bossUiCheck &&
+      bossUiCheck.bannerHidden &&
+      bossUiCheck.bannerDisplay === "none" &&
+      bossUiCheck.barDisplay === "none" &&
+      bossUiCheck.barWidth >= bossUiCheck.vpWidth - 4 &&
+      /rgb\(230,\s*34,\s*41\)|#e62229/i.test(bossUiCheck.fillBg)
+    ),
+    JSON.stringify(bossUiCheck)
+  );
 
   check("no uncaught JavaScript or console errors", errors.length === 0, errors.join(" | "));
   console.log(`\n  ${passed} passed, ${failed} failed\n`);

@@ -36,7 +36,35 @@ try{
  assert((await evaluate("document.querySelectorAll('#hotbar .inv-slot')[3].textContent")).includes('∞'));
  await click('#creativeCategories [data-category="materials"]');await click('#creativeItemGrid [data-item="wood"]');await click('#hotbar [data-index="4"]');
  assert.equal(await evaluate('wildsGame.inventory.equipment[4].count'),64);await shot('creative-catalogue');
+ // Search mode verification
+ const pxBeforeSearch = await evaluate('wildsGame.player.x');
+ await click('#creativeCategories [data-category="search"]');
+ assert.equal(await evaluate('wildsGame.creativeCategory'), 'search');
+ const totalItems = await evaluate('Object.keys(Wilds.ITEMS).length');
+ assert.equal(await evaluate('document.querySelectorAll("#creativeItemGrid .creative-item").length'), totalItems);
+ await evaluate(`(() => { const inp = document.getElementById("creativeSearchInput"); inp.value = "灯笼"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+ assert(await evaluate('document.querySelectorAll("#creativeItemGrid [data-item=floor_lantern]").length === 1'));
+ assert(await evaluate('document.getElementById("creativeSearchCount").textContent.includes("找到")'));
+ await click('#creativeItemGrid [data-item="floor_lantern"]');
+ await click('#hotbar [data-index="7"]');
+ assert.equal(await evaluate('wildsGame.inventory.equipment[7].itemId'), 'floor_lantern');
+ await evaluate(`(() => { const inp = document.getElementById("creativeSearchInput"); inp.value = "河豚"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+ assert(await evaluate('document.querySelectorAll("#creativeItemGrid [data-item=pufferfish_meat]").length === 1 && document.querySelectorAll("#creativeItemGrid [data-item=cooked_pufferfish_meat]").length === 1'));
+ await evaluate(`(() => { const inp = document.getElementById("creativeSearchInput"); inp.value = "不存在的xyz"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+ assert.equal(await evaluate('document.querySelectorAll("#creativeItemGrid .creative-item").length'), 0);
+ assert(await evaluate('document.querySelectorAll("#creativeItemGrid .creative-empty-state").length === 1'));
+ // Typing movement letters while focused on search input must not move player or trigger shortcuts
+ await evaluate('document.getElementById("creativeSearchInput").focus()');
+ await key('KeyD','d');
+ await key('Space',' ');
+ assert.equal(await evaluate('wildsGame.player.x'), pxBeforeSearch);
+ assert.equal(await evaluate('wildsGame.paused'), false);
+ await click('#creativeSearchClear');
+ assert.equal(await evaluate('document.getElementById("creativeSearchInput").value'), '');
+ assert.equal(await evaluate('document.querySelectorAll("#creativeItemGrid .creative-item").length'), totalItems);
  await click('#creativeCategories [data-category="equipment"]');
+ assert.equal(await evaluate('wildsGame.creativeCategory'), 'equipment');
+ assert.equal(await evaluate('wildsGame.creativeSearchQuery'), '');
  await click('#creativeItemGrid [data-item="summoner_bracelet"]');
  await click('#hotbar [data-index="5"]');await click('#hotbar [data-index="6"]');
  await key('Escape','Escape');assert(await evaluate('!wildsGame.backpackOpen && wildsGame.backpackOverlay.hidden'));
@@ -66,7 +94,8 @@ try{
  assert.equal(await evaluate('wildsGame.inventory.equipment[5].durability'), 25);
  await click('#hotbar [data-index="6"]');await click('[data-spell=ghost]');await key('Escape', 'Escape');
  await key('KeyF','f');assert(await evaluate('wildsGame.player.fastTravel'));
- await send('Input.dispatchKeyEvent',{type:'keyDown',code:'KeyD',key:'d'});await delay(180);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',code:'KeyD',key:'d'});
+ await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
  const speed=await evaluate('wildsGame.player.speed');assert.equal(speed,await evaluate('Wilds.CONFIG.PLAYER_SPEED*5'));
  await send('Input.dispatchKeyEvent',{type:'keyUp',code:'KeyD',key:'d'});await key('KeyF','f');assert(!await evaluate('wildsGame.player.fastTravel'));
  await click('#switchGameMode');
@@ -240,8 +269,7 @@ try{
      animalTarget: g.animalTarget,
      landAnimals: g.mobs.filter(m => !m.monster && !m.aquatic).length,
      naturalMonsters: g.mobs.filter(m => m.monster && !m.fromCage).length,
-     smallFish: g.mobs.filter(m => m.type === "small_fish").length,
-     sharks: g.mobs.filter(m => m.type === "shark").length,
+     oceanAnimals: g.mobs.filter(m => m.aquatic).length,
      spawnTimerAfter,
    };
 
@@ -327,14 +355,11 @@ try{
    combatMusicUntil: 0,
    scene: "day1",
  });
- assert.deepEqual(hcCombat.densityCounts, {
-   animalTarget: 5,
-   landAnimals: 20,
-   naturalMonsters: 12,
-   smallFish: 12,
-   sharks: 4,
-   spawnTimerAfter: 0.4,
- });
+ assert.equal(hcCombat.densityCounts.animalTarget, 5);
+ assert.equal(hcCombat.densityCounts.landAnimals, 15);
+ assert.equal(hcCombat.densityCounts.naturalMonsters, 12);
+ assert.equal(hcCombat.densityCounts.oceanAnimals, 25);
+ assert.equal(hcCombat.densityCounts.spawnTimerAfter, 0.4);
  assert.deepEqual(hcCombat.caveChecks, {
    caveSpawnCount: 15,
    caveQuietAfterKills: null,

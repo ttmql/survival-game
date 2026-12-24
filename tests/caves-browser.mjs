@@ -24,14 +24,44 @@ try {
     globalThis.jump=()=>document.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyG"}));
     globalThis.move=d=>{g.player.x=(d.tx+.5)*20;g.player.y=(d.ty+.5)*20};
     globalThis.surface=g.world;
-    globalThis.entry=surface.entranceAt(118,-3);
-    if(g.player.tileX!==77 || g.player.tileY!==15) throw Error("Unexpected spawn");
-    for(const [tx,ty,to] of [[118,-3,1],[-127,52,2],[-19,-145,3]]) {
-      const door=g.world.entranceAt(tx,ty);
-      if(door?.to!==to) throw Error("Unexpected exit at "+tx+","+ty);
-      move(door);
-      jump();
+    if(surface.terrainAt(g.player.tileX,g.player.tileY)!==Wilds.TERRAIN.GRASS) throw Error("Unexpected spawn");
+    const S=Wilds.CONFIG.TILE_SIZE;
+    const hasMeasurableLava=w=>{
+      for(const l of w.lava.values()){
+        const x=Math.floor(l.x/S),y=Math.floor(l.y/S);
+        const dir=[1,-1].find(dx=>w.terrainAt(x-dx,y)===Wilds.TERRAIN.ROCK);
+        const adj=[[0,-1],[0,1],[-1,0],[1,0]].map(([dx,dy])=>[x+dx,y+dy]).find(([tx,ty])=>
+          (tx!==x-dir || ty!==y) && w.terrainAt(tx,ty)===Wilds.TERRAIN.ROCK &&
+          w.featureAt(tx,ty)===Wilds.FEATURE.NONE && !w.entranceAt?.(tx,ty)
+        );
+        if(dir && adj) return true;
+      }
+      return false;
+    };
+    let foundEntry=null;
+    outer: for(let r=1;r<=260;r++){
+      for(let d=-r;d<=r;d++){
+        for(const [tx,ty] of [[r,d],[-r,d],[d,r],[d,-r]]){
+          const d1=surface.entranceAt(tx,ty);
+          if(!d1 || d1.to!==1 || d1.kind==="desert_well") continue;
+          move(d1); jump();
+          const d2=[...g.world.doors.values()].find(x=>x.to===2);
+          if(d2){
+            move(d2); jump();
+            const d3=[...g.world.doors.values()].find(x=>x.to===3);
+            if(d3){
+              move(d3); jump();
+              if(hasMeasurableLava(g.world)){ foundEntry=d1; break outer; }
+              move(g.world.entrance); jump();
+            }
+            move(g.world.entrance); jump();
+          }
+          move(g.world.entrance); jump();
+        }
+      }
     }
+    if(!foundEntry) throw Error("No 3-level cave with measurable lava found");
+    globalThis.entry=foundEntry;
   })()`);
   await delay(400);
   assert.deepEqual(errors,[]);
@@ -109,7 +139,7 @@ try {
   await delay(300);
   assert.equal(await run("wildsGame.world===surface && !wildsGame.isDead"),true);
   assert.deepEqual(errors,[]);
-  assert.deepEqual(await run("[wildsGame.lastDeath.tx,wildsGame.lastDeath.ty,wildsGame.lastDeath.viaDoor]"),[118,-3,true]);
+  assert.deepEqual(await run("[wildsGame.lastDeath.tx,wildsGame.lastDeath.ty,wildsGame.lastDeath.viaDoor]"),await run("[entry.tx,entry.ty,true]"));
   await run("move(entry);jump();wildsGame.drawMinimap()");
   assert.equal(await run("!wildsGame.lastDeath.viaDoor && wildsGame.lastDeath.tx===wildsGame.world.entrance.tx && wildsGame.lastDeath.ty===wildsGame.world.entrance.ty"),true);
   // The dungeon rewards use the same art in inline SVG slots and canvas drops.
@@ -119,7 +149,6 @@ try {
     g.setGameMode("survival");
     g.clock.setTimeOfDay(12);
     g.weatherSeed=undefined;
-    move({tx:53,ty:58});
     g.inventory=new Wilds.Inventory();
     const items=["ancient_gem","revival_armor"];
     items.forEach((itemId,i)=>{
@@ -164,7 +193,8 @@ try {
   assert.equal(dungeon.drops,0);
   assert.equal(dungeon.loot[0].itemId,"ancient_gem");
   assert.equal(dungeon.loot[1].itemId,"summoner_bracelet");
-  assert.ok(dungeon.loot.length>=4 && dungeon.loot.length<=7);
+  assert.equal(dungeon.loot[2].itemId,"mount_saddle");
+  assert.ok(dungeon.loot.length>=5 && dungeon.loot.length<=8);
   await delay(250);
   assert.deepEqual(errors,[]);
   const pendingJewelry=run(`(async()=>{
@@ -211,7 +241,7 @@ try {
   assert.equal(await run("!document.querySelector('#revivalSigil').hidden"),true);
   await preview("revival-sigil");
   const jewelry=await pendingJewelry;
-  assert.deepEqual(jewelry,[130,5,3,"life_necklace",90,49,130,19,false,"白色大理石砖",1,true,0,100]);
+  assert.deepEqual(jewelry,[130,5,3,"life_necklace",90,149,130,19,false,"白色大理石砖",1,true,0,100]);
   assert.deepEqual(errors,[]);
   const peaks=await run(`(async()=>{
     const peaks=[];

@@ -535,7 +535,7 @@ console.log("Parallel volley, durability and mineral markers passed");
     isOpenAirRainAt: (x, y) => !depth && (weather === "rain" || weather === "storm") && !enclosed,
     audio: {
       playThunder(args) { thunderCalls.push(args); },
-      playFootstep(m) { footsteps.push(m); },
+      playFootstep(m, wet) { footsteps.push([m, Boolean(wet)]); },
       cue(name) { sfxCues.push(name); },
       update() {},
     },
@@ -568,24 +568,157 @@ console.log("Parallel volley, durability and mineral markers passed");
   assert.equal(sg.lightningIntensity(), 0);
   depth = 0;
 
-  // Open-air rain triggers wetStep alongside normal footsteps; indoor, water or clear weather do not.
+  // Open-air rain triggers wetStep alongside wet-flagged footsteps; indoor, water or clear weather do not.
   weather = "rain";
   sg.updateAudio(1000);
-  assert.deepEqual(footsteps, ["grass"]);
+  assert.deepEqual(footsteps, [["grass", true]]);
   assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
 
   enclosed = true;
+  sg.player.x += 5;
   sg.updateAudio(1500);
+  assert.equal(footsteps[1][1], false);
   assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
 
   enclosed = false;
   sg.player.waterDepth = 1;
+  sg.player.x += 5;
   sg.updateAudio(2000);
+  assert.deepEqual(footsteps[2], ["water", false]);
   assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
 
   sg.player.waterDepth = 0;
   weather = "clear";
+  sg.player.x += 5;
   sg.updateAudio(2500);
+  assert.equal(footsteps[3][1], false);
   assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
+
+  // Open-air rain on rock cues soft wetRockStep instead of wetStep.
+  weather = "rain";
+  sg.player.terrain = T.ROCK;
+  sg.player.x += 5;
+  sg.updateAudio(3000);
+  assert.deepEqual(footsteps[4], ["rock", true]);
+  assert.equal(sfxCues.filter(c => c === "wetRockStep").length, 1);
+  assert.equal(sfxCues.filter(c => c === "wetStep").length, 1);
+
+  // Physical noise-filter synthesizers produce soft rock pats, soggy grass steps, 4 non-repeating variants and trimmed ambient.
+  const scCtx = vm.createContext({ console, Math, Float32Array, localStorage: { getItem: () => null } });
+  const SW = loadScripts(scCtx, ["config", "soundscape"]);
+  const mockGain = () => ({ gain: { value: 1 }, connect() {} });
+  const mockFilter = () => ({ type: "", frequency: { value: 0 }, Q: { value: 0 }, gain: { value: 0 }, connect() {} });
+  const mockAudioCtx = {
+    createGain: mockGain,
+    createBiquadFilter: mockFilter,
+    createBuffer(_ch, len) {
+      const ch = new Float32Array(len);
+      return { length: len, getChannelData: () => ch };
+    },
+  };
+  const field = new SW.Soundscape(mockAudioCtx, mockGain(), { music: 1, ambient: 1, action: 1, combat: 1 });
+  assert.ok(field.ambientTrim.gain.value > 0.5 && field.ambientTrim.gain.value < 0.85, "ambient trim should keep rain clear yet below foreground");
+  assert.equal(field.ambientMidDip.type, "peaking");
+  assert.ok(field.ambientMidDip.gain.value < 0, "ambient bus should dip midrange for melody clarity");
+  const cuePeaks = {};
+  for (const cue of ["wetStep", "wetRockStep"]) {
+    const buf0 = field.buffer(cue);
+    assert.equal(field.buffer(cue), buf0);
+    const samples = buf0.getChannelData(0);
+    const peak = samples.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    assert.ok(peak > 0.006 && peak < 0.193, cue + " peak out of Soundscape bounds: " + peak);
+    cuePeaks[cue] = peak;
+    let prev = field.variantBuffer(cue);
+    const seen = new Set([prev]);
+    for (let i = 0; i < 20; i++) {
+      const next = field.variantBuffer(cue);
+      assert.notEqual(next, prev);
+      seen.add(next);
+      prev = next;
+    }
+    assert.equal(seen.size, 4, cue + " expected 4 variants");
+  }
+  assert.ok(cuePeaks.wetRockStep < 0.11 && cuePeaks.wetRockStep < cuePeaks.wetStep, "wetRockStep should stay softer than wetStep: " + JSON.stringify(cuePeaks));
   console.log("Storm lightning, thunder timing and wet footsteps checks passed");
+}
+
+{
+  // Rain water ripples appear on surface ocean during rain/storm, never in clear weather or caves.
+  const ellipseCalls = [];
+  const makeRippleCtx = (record) => {
+    const host = {};
+    const target = {
+      canvas: host,
+      createRadialGradient: () => ({ addColorStop() {} }),
+      ellipse(...args) {
+        if (record) ellipseCalls.push(args);
+      },
+    };
+    const proxy = new Proxy(target, {
+      get(obj, prop) {
+        if (prop in obj) return obj[prop];
+        return () => {};
+      },
+      set(obj, prop, value) {
+        obj[prop] = value;
+        return true;
+      },
+    });
+    return { proxy, host };
+  };
+  const makeRippleCanvas = (record = false) => {
+    const { proxy, host } = makeRippleCtx(record);
+    const canvas = { width: 0, height: 0, getContext: () => proxy };
+    host.width = 480;
+    host.height = 300;
+    Object.defineProperty(proxy, "canvas", { value: canvas, configurable: true });
+    return canvas;
+  };
+  const rCtx = vm.createContext({
+    console,
+    Math,
+    performance,
+    Image: class {},
+    window: {},
+    document: {
+      readyState: "loading",
+      addEventListener() {},
+      createElement: () => makeRippleCanvas(false),
+    },
+  });
+  const RW = loadScripts(rCtx, ["config", "buildings", "world", "renderer", "renderer-world"]);
+  const renderer = new RW.Renderer(makeRippleCanvas(true));
+  let depth = 0;
+  renderer.setWorld({
+    seed: 42,
+    get depth() { return depth; },
+    terrainAt: () => RW.TERRAIN.OCEAN,
+    waterDepthAt: () => 2,
+    featureAt: () => RW.FEATURE.NONE,
+    isDug: () => false,
+  });
+  const baseFrame = {
+    player: { x: 10, y: 10, tileX: 0, tileY: 0, terrain: RW.TERRAIN.OCEAN, facing: "down", walkPhase: 0, health: 100, maxHealth: 100, isDiving: true },
+    time: 1.5,
+    lighting: { darkness: 0, warm: 0 },
+    drops: [],
+    target: null,
+    placedObjects: new Map(),
+    mobs: [],
+    projectiles: [],
+    roomIndex: null,
+    lantern: false,
+  };
+  renderer.render({ ...baseFrame, weather: "rain" });
+  assert.ok(ellipseCalls.length > 0, "expected ocean rain ripples when raining");
+  ellipseCalls.length = 0;
+  renderer.render({ ...baseFrame, weather: "storm" });
+  assert.ok(ellipseCalls.length > 0, "expected ocean rain ripples during storm");
+  ellipseCalls.length = 0;
+  renderer.render({ ...baseFrame, weather: "clear" });
+  assert.equal(ellipseCalls.length, 0, "no rain ripples in clear weather");
+  depth = 1;
+  renderer.render({ ...baseFrame, weather: "rain" });
+  assert.equal(ellipseCalls.length, 0, "no rain ripples inside caves");
+  console.log("Rain ocean ripple rendering checks passed");
 }

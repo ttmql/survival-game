@@ -349,5 +349,10 @@ test("non-wearing equipment stacks to 64 while wearing tools remain separate",()
  inventory.addItem("wood_axe",2);assert(slot(inventory,"equipment",2).count===1&&slot(inventory,"equipment",3).count===1,"axes separated");
 });
 
+test("jade_shield has 150 durability and matching tooltip description", () => {
+  assert(ITEMS.jade_shield.maxDurability === 150, "jade_shield maxDurability is 150");
+  assert(ITEMS.jade_shield.description.includes("150"), "jade_shield description mentions 150");
+});
+
 console.log("\n  " + passed + " passed, " + failed + " failed\n");
 process.exitCode = failed === 0 ? 0 : 1;

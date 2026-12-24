@@ -40,12 +40,12 @@ function waterGame() {
  return g;
 }
 test("shore depth is deterministic and silica only occurs in deep water",()=>{
- const w=W.World.createWorld(0x1a2b3c4d);let shallow=0,deep=0,silica=0;
- for(let y=-60;y<60;y++)for(let x=-60;x<60;x++){
+ const w=W.World.createWorld(0x1a2b3c4d);const sp=w.findSpawn();let shallow=0,deep=0,silica=0;
+ for(let y=sp.ty-90;y<=sp.ty+90;y++)for(let x=sp.tx-90;x<=sp.tx+90;x++){
  const d=w.waterDepthAt(x,y);if(d===1)shallow++;if(d===2)deep++;
  if(d===2)assert.equal(w.featureAt(x,y)===W.FEATURE.SILICA,W.World.hash2(x,y,w.seed^0x6a71c932)<.01);
  if(w.featureAt(x,y)===W.FEATURE.SILICA){assert.equal(d,2);silica++;}
- if(d===1){let shore=false;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)if(w.terrainAt(x+dx,y+dy)!==W.TERRAIN.OCEAN)shore=true;assert.ok(shore);}
+ if(d===1&&w.waterBodyAt(x,y)!=="pond"){let shore=false;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)if(w.terrainAt(x+dx,y+dy)!==W.TERRAIN.OCEAN)shore=true;assert.ok(shore);}
  }
  assert.ok(shallow&&deep&&silica);
 });

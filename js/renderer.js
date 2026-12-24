@@ -27,6 +27,7 @@
   const GRASS_BASES = ["#52763c", "#567a40", "#5a7e43", "#5e8246", "#628649", "#668a4c"];
   const ROCK_BASES = ["#55564e", "#5a5b52", "#5f6057", "#64645b", "#69685e", "#6e6c61", "#747263"];
   const OCEAN_BASES = ["#245a65", "#28606a", "#2b656f", "#2e6a73", "#326e77", "#35737b"];
+  const DESERT_BASES = ["#cfa752", "#d5ae58", "#dbb660", "#e1bd68", "#e5c370", "#eac978"];
 
   const PLAYER = Object.freeze({
     outline: "#283128",
@@ -176,10 +177,16 @@
         summonerTarget = null,
       } = frame;
       const weather = frame.weather ?? this.weather;
+      const tomorrowWeather = frame.tomorrowWeather || "clear";
       const lightning = frame.lightning ?? 0;
       const waterJet = frame.waterJet ?? this.waterJet;
       const lantern = frame.lantern ?? this.lantern;
+      this.tomorrowWeather = tomorrowWeather;
       this.hardcore = Boolean(frame.hardcore);
+      this.mountedCamelId = frame.mountedCamelId ?? null;
+      this.mountedMob = frame.mountedMob || null;
+      this.mountedFacing = player?.facing || "right";
+      this.playerDisguise = frame.playerDisguise || null;
 
       const ctx = this.ctx;
       const world = this.world;
@@ -201,6 +208,9 @@
       this.playerScreenY = player.y - camY;
       this.cameraX = camX;
       this.cameraY = camY;
+      this.heldItem = frame.heldItem || null;
+      this.heldAnim = frame.heldAnim || null;
+      this.frameTime = this.reduceMotion ? 0 : time;
 
       const explored = frame.explored;
       const hasExplored = explored
@@ -243,8 +253,22 @@
           }
         }
       }
+      if (typeof world.lavaLightsNear === "function") {
+        for (const light of world.lavaLightsNear(camCenterX, camCenterY, CENTER_X + 160, CENTER_Y + 160)) {
+          this.portalLights.push(light);
+        }
+      }
+      if (Array.isArray(world.lights)) {
+        for (const light of world.lights) {
+          if (Math.abs(light.x - camCenterX) < CENTER_X + (light.radius || 160) &&
+            Math.abs(light.y - camCenterY) < CENTER_Y + (light.radius || 160)) {
+            this.portalLights.push(light);
+          }
+        }
+      }
       for (const mob of mobs || []) {
-        if (!mob.dying && mob.fireBreath?.length > 0) {
+        if (mob.dying) continue;
+        if (mob.fireBreath?.length > 0) {
           const progress = Math.min(1, mob.fireBreath.length / (mob.fireBreath.maxLength || 7 * TILE));
           this.portalLights.push({
             x: mob.x + mob.fireBreath.dx * mob.fireBreath.length * 0.5,
@@ -252,6 +276,26 @@
             radius: (2.2 + 2.5 * progress) * TILE,
             strength: 0.72,
           });
+        }
+        if ((lighting?.darkness || 0) > 0.05) {
+          if (mob.type === "glow_jellyfish") {
+            this.portalLights.push({
+              x: mob.x,
+              y: mob.y,
+              radius: 3.4 * TILE,
+              strength: 0.78,
+              glowColor: "jelly",
+            });
+          } else if (mob.type === "anglerfish") {
+            const facing = (mob.dirX ?? 1) >= 0 ? 1 : -1;
+            this.portalLights.push({
+              x: mob.x + facing * 7,
+              y: mob.y - 4,
+              radius: 4.2 * TILE,
+              strength: 0.88,
+              glowColor: "angler",
+            });
+          }
         }
       }
       this.viewerRoom = roomIndex?.at(player.tileX, player.tileY) || null;
@@ -312,6 +356,7 @@
         }
       }
 
+      this.drawRainRipples(weather, displayTime, firstX, firstY, cols, rows, types, exploredTiles, camX, camY, seed, roomIndex);
       this.drawFarming(farm, camX, camY);
       this.naturalFixtures = [];
       for (let row = 0; row < rows; row += 1) {
@@ -323,7 +368,7 @@
           if (exploredTiles && !exploredTiles[rowStart + col]) continue;
           const feature = features[rowStart + col];
           const door = world.entranceAt?.(firstX + col, tileY);
-          if (door) this.drawCaveDoor(Math.round((firstX + col) * TILE - camX), sy, door.to);
+          if (door) this.drawCaveDoor(Math.round((firstX + col) * TILE - camX), sy, door.to, door);
           if (feature === FEATURE.NONE) continue;
 
           const tileX = firstX + col;
@@ -331,11 +376,31 @@
 
           if (feature === FEATURE.TREE) {
             this.naturalFixtures.push({ type: "tree", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.BIRCH_TREE) {
+            this.naturalFixtures.push({ type: "birch_tree", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.PINE_TREE) {
+            this.naturalFixtures.push({ type: "pine_tree", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.APPLE_TREE) {
+            this.naturalFixtures.push({ type: "apple_tree", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.DATE_PALM) {
+            this.naturalFixtures.push({ type: "date_palm", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.CACTUS) {
+            this.naturalFixtures.push({ type: "cactus", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.FLOWER_CACTUS) {
+            this.naturalFixtures.push({ type: "flower_cactus", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.PRICKLY_PEAR) {
+            this.naturalFixtures.push({ type: "prickly_pear", tx: tileX, ty: tileY });
+          } else if (feature === FEATURE.WILD_MUSHROOM) {
+            this.drawWildMushroom(tileX, tileY, sx, sy, seed);
+          } else if (feature === FEATURE.DESERT_ALOE) {
+            this.naturalFixtures.push({ type: "desert_aloe", tx: tileX, ty: tileY });
           } else if (feature === FEATURE.SILICA) {
             this.drawSilica(sx, sy);
+          } else if (feature === FEATURE.MEDIUM_SEAGRASS || feature === FEATURE.LARGE_SEAGRASS) {
+            this.drawSeagrass(sx, sy, feature === FEATURE.LARGE_SEAGRASS, displayTime, tileX, tileY);
           } else if (feature === FEATURE.COAL) {
             this.drawCoal(tileX, tileY, sx, sy, seed);
-          } else if (feature >= FEATURE.IRON) {
+          } else if (feature >= FEATURE.IRON && feature < FEATURE.IRON + Wilds.MINERALS.length) {
             const crystal = Wilds.MINERALS[feature - FEATURE.IRON];
             if (crystal) this.drawVein(sx, sy, crystal);
           }
@@ -343,8 +408,9 @@
       }
 
       const sceneFixtures = [...visibleBuildings, ...this.naturalFixtures];
-      if (player.isDiving) this.drawDiveBubbles(displayTime);
+      if (player.isDiving && !this.mountedCamelId) this.drawDiveBubbles(displayTime);
 
+      this.drawSeagrassFixtures?.(visibleBuildings, camX, camY, displayTime);
       this.drawFloors(visibleBuildings, camX, camY);
       this.drawGiftEffects(giftEffects, camX, camY);
       this.drawPortals(portalEffects, camX, camY, false);
@@ -361,7 +427,8 @@
       this.ctx = foreground;
       try {
         if (sceneFixtures.length > 0) this.drawPlacedObjects(sceneFixtures, camX, camY, displayTime);
-        if (mobs && mobs.length > 0) this.drawMobsWithOcclusion(mobs, sceneFixtures, camX, camY, displayTime);
+        const renderMobs = frame.phantomMobs?.length ? [...(mobs || []), ...frame.phantomMobs] : mobs;
+        if (renderMobs && renderMobs.length > 0) this.drawMobsWithOcclusion(renderMobs, sceneFixtures, camX, camY, displayTime);
         if (!player.revival) this.drawPlayerWithOcclusion(player, sceneFixtures, camX, camY, displayTime);
         if (drops && drops.length > 0) this.drawDrops(drops, camX, camY, displayTime);
         if (summoner) this.drawSummonerEffects(summoner, player, mobs || [], camX, camY);
@@ -370,6 +437,7 @@
         this.drawGoldSlash(world.goldSlash, camX, camY, displayTime);
         this.drawWaterJet(waterJet, camX, camY);
         this.drawFireBreaths(mobs || [], camX, camY, displayTime);
+        this.drawDesertEffects?.(frame.explosionEffects, frame.hammerCharge, mobs || [], player, camX, camY, displayTime, frame.desertVfx);
       } finally {
         this.ctx = ctx;
       }
@@ -381,6 +449,7 @@
 
       if (target) {
         if (target.kind === "portal") this.drawPortalPreview(target, camX, camY, displayTime);
+        else if (target.kind === "hammerCharge") this.drawHammerChargePreview?.(target, camX, camY, displayTime);
         else if (target.kind === "gift") this.drawGiftPreview(target, camX, camY);
         else if (target.kind === "placement") this.drawPlacementPreview(target, camX, camY, displayTime);
         else this.drawMiningTarget(target, camX, camY);
@@ -391,7 +460,7 @@
       if (!player.revival && player.terrain === TERRAIN.LAVA) {
         this.drawLavaHeatEffect(player, camX, camY, displayTime);
       }
-      this.drawWeather(weather, displayTime, lightning);
+      this.drawWeather(weather, displayTime, lightning, { sandstorm: Boolean(frame.sandstorm), wind: frame.wind });
       this.drawHDProjectiles(projectiles || [], camX, camY, lighting, this.outdoorSources, roomIndex, displayTime);
       if (exploredTiles && !allExplored) {
         this.drawUnexploredFog(exploredTiles, firstX, firstY, cols, rows, camX, camY);
@@ -445,7 +514,7 @@
         }
       }
 
-      const hasRoof = (tx, ty) => this.buildingsAt(tx, ty).some(object => object.type === "roof");
+      const hasRoof = (tx, ty) => this.buildingsAt(tx, ty).some(object => Wilds.Buildings.isRoof(object));
       const tx = player.tileX, ty = player.tileY;
       const sameRoofComponent = indexed && roomIndex && this.roofVisibilityIndex === roomIndex &&
         this.roofVisibilityTiles === source && this.transparentRoofTiles.has(`${tx},${ty}`);
@@ -482,14 +551,14 @@
         }
       }
       const outdoor = [];
-      if (rooms.size || lighting?.darkness > 0.02) {
+      if (rooms.size || lighting?.darkness > 0.02 || this.buildingTiles?.size) {
         const lights = this.fixturesNearView(camX, camY, TORCH_LIGHT_RADIUS + TILE / 2)
-          .filter(object => object.type === "torch" || (object.type === "respawn_stele" && object.active))
+          .filter(object => object.type === "torch" || object.type === "floor_lantern" || (object.type === "respawn_stele" && object.active) || (object.type === "desert_totem" && object.activated))
           .sort((a, b) => a.id - b.id);
         for (const object of lights) {
           const room = roomIndex?.at(object.tx, object.ty);
           if (!room) outdoor.push(object);
-          else if (object.type === "torch") rooms.get(room)?.torches.push(object);
+          else if (object.type === "torch" || object.type === "floor_lantern") rooms.get(room)?.torches.push(object);
         }
       }
       this.outdoorSources = outdoor;
@@ -524,6 +593,7 @@
       GRASS_BASES,
       ROCK_BASES,
       OCEAN_BASES,
+      DESERT_BASES,
       PLAYER,
       TREE,
       COAL,

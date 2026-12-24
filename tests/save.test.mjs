@@ -29,7 +29,7 @@ const W = loadScripts(context, [
   "game",
 ]);
 
-function makeGame() {
+function makeGame(worldOptions = {}) {
   const g = Object.create(W.Game.prototype);
   Object.assign(g, {
     sessionMode: "survival",
@@ -49,6 +49,9 @@ function makeGame() {
     projectiles: [],
     giftEffects: [],
     waterEffects: [],
+    instantiatedStructures: new Set(),
+    desertVaults: new Map(),
+    mountedCamelId: null,
     keys: new Set(),
     heldSlotIndex: 0,
     placedObjectSequence: 0,
@@ -83,7 +86,7 @@ function makeGame() {
     closeDeath() {},
     showToast() {},
   });
-  g.world = W.World.createWorld(g.seed);
+  g.world = W.World.createWorld(g.seed, null, worldOptions);
   g.initFarming();
   g.player = new W.Player(g.world);
   g.player.isBlockedTile = (tx, ty) => g.isGroundBlockedForCreature(tx, ty);
@@ -347,7 +350,7 @@ await test("full save round-trip preserves animals, monsters, inventory, fixture
 });
 
 await test("Scheme A freezes explored chunk versions on v1 while unexplored chunks use newer worldGenVersion", async () => {
-  const g = makeGame();
+  const g = makeGame({ genVersion: 1 });
   const cx = Math.floor(g.player.tileX / W.CONFIG.CHUNK_SIZE);
   const cy = Math.floor(g.player.tileY / W.CONFIG.CHUNK_SIZE);
   assert.equal(g.world.getChunkGenVersion(cx, cy), 1);
@@ -357,7 +360,7 @@ await test("Scheme A freezes explored chunk versions on v1 while unexplored chun
   assert.equal(g.world.getChunkGenVersion(cx + 3, cy), 1);
 
   const saved = JSON.parse(JSON.stringify(W.SaveCodec.serializeGame(g)));
-  const gFuture = makeGame();
+  const gFuture = makeGame({ genVersion: 1 });
   W.SaveCodec.restoreGame(gFuture, saved, { currentGenVersion: 2 });
 
   // Explored chunks stay frozen at v1, while far unexplored chunk takes v2!
@@ -365,6 +368,78 @@ await test("Scheme A freezes explored chunk versions on v1 while unexplored chun
   assert.equal(gFuture.world.getChunkGenVersion(cx, cy), 1);
   assert.equal(gFuture.world.getChunkGenVersion(cx + 3, cy), 1);
   assert.equal(gFuture.world.getChunkGenVersion(cx + 30, cy + 30), 2);
+});
+
+await test("saves desert biome state, desert_well subworld, mounted camel and desert buffs across restore", async () => {
+  const g = makeGame();
+  const region = g.world.desertRegionsInBounds(-900, -900, 900, 900)[0];
+  g.player.applySatietyLock(10.5);
+  g.player.applySpeedBoost(0.75, 1.3);
+  g.mountedCamelId = 42;
+  g.mobs.push({
+    id: 42,
+    type: "camel",
+    name: "骆驼",
+    monster: false,
+    aquatic: false,
+    tamed: true,
+    staying: false,
+    saddled: true,
+    x: g.player.x,
+    y: g.player.y,
+    health: 175,
+    maxHealth: 200,
+    speed: 46,
+    oxygen: 10,
+    maxOxygen: 10,
+  });
+
+  // Also test a desert_well child node
+  const wellWorld = W.Caves.generateDesertWell(g.seed, 1);
+  const wellNode = {
+    depth: 1,
+    seed: g.seed,
+    kind: "desert_well",
+    theme: "desert_well",
+    parent: g.caves?.current || null,
+    children: new Map(),
+    hour: 1,
+    left: performance.now(),
+    skillTime: 0,
+    state: W.LevelState.create(wellWorld),
+  };
+  g.caves = new W.Caves.CaveTree(g);
+  g.caves.nodes = [
+    {
+      depth: 0,
+      seed: g.seed,
+      kind: null,
+      theme: null,
+      parent: null,
+      children: new Map([[`${region.well.tx},${region.well.ty}`, wellNode]]),
+      hour: 0,
+      left: performance.now(),
+      skillTime: 0,
+      state: null,
+    },
+    wellNode,
+  ];
+  wellNode.parent = g.caves.nodes[0];
+  g.caves.current = g.caves.nodes[0];
+
+  const saved = JSON.parse(JSON.stringify(W.SaveCodec.serializeGame(g)));
+  const g2 = makeGame();
+  W.SaveCodec.restoreGame(g2, saved);
+
+  assert.equal(g2.player.satietyLockHours, 10.5);
+  assert.equal(g2.player.speedBoostRemainingHours, 0.75);
+  assert.equal(g2.player.speedBoostFactor, 1.3);
+  assert.equal(g2.mountedCamelId, 42);
+  const camel = g2.mobs.find((m) => m.id === 42);
+  assert(camel && camel.tamed && camel.saddled && camel.health === 175);
+  assert.equal(g2.caves.nodes[1].kind, "desert_well");
+  assert.equal(g2.caves.nodes[1].state.world.kind, "desert_well");
+  assert.equal(g2.caves.nodes[1].state.world.noMonsters, true);
 });
 
 await test("migrateSnapshot safely cleans deleted items and mobs and salvages items from deleted containers", async () => {

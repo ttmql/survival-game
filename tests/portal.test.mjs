@@ -264,7 +264,7 @@ test("natural land and aquatic searches include distant candidates up to fifty t
       assert(tile);assert.equal(tile.tx,46);assert(g.isWithinMobRange((tile.tx+.5)*20,(tile.ty+.5)*20));
     }
     const g=game();g.world.terrainAt=()=>W.TERRAIN.OCEAN;g.world.waterDepthAt=()=>2;
-    let calls=0;context.Math.random=()=>[0,0,.9,0,0][calls++%5];g.spawnAquaticPopulation();
+    let calls=0;context.Math.random=()=>[0,.15,0,.9,0,0,0,0,.15,0,.9,0,0,0][calls++];g.spawnAquaticPopulation();g.spawnAquaticPopulation();
     assert.equal(g.mobs.length,2);for(const m of g.mobs){assert.equal(m.x,930);assert(g.isWithinMobRange(m.x,m.y));}
   } finally {context.Math.random=original;}
 });

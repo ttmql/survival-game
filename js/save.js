@@ -474,6 +474,17 @@
       open: Boolean(object.open),
     };
     if (object.active) out.active = true;
+    if (object.indestructible) out.indestructible = true;
+    if (object.activated) out.activated = true;
+    if (object.locked) out.locked = true;
+    if (object.vaultId) out.vaultId = object.vaultId;
+    if (object.altarStyle) out.altarStyle = object.altarStyle;
+    if (Number.isInteger(object.altarDx)) out.altarDx = object.altarDx;
+    if (Number.isInteger(object.altarDy)) out.altarDy = object.altarDy;
+    if (Number.isInteger(object.altarCenterTx)) out.altarCenterTx = object.altarCenterTx;
+    if (Number.isInteger(object.altarCenterTy)) out.altarCenterTy = object.altarCenterTy;
+    if (object.altarBrazier) out.altarBrazier = true;
+    if (object.floorStyle) out.floorStyle = object.floorStyle;
     if (Number.isFinite(object.activatedAt)) out.activatedAtAgeMs = Math.max(0, refTime - object.activatedAt);
     if (object.storage) out.storage = object.storage.map(serializeStack);
     if (object.fuel !== null && object.fuel !== undefined) out.fuel = Number(object.fuel) || 0;
@@ -517,6 +528,31 @@
       waterDeathSource: mob.waterDeathSource ?? null,
       summonerIgnite: mob.summonerIgnite ? { ...mob.summonerIgnite } : null,
       summonerWeakUntil: mob.summonerWeakUntil || 0,
+      tamed: Boolean(mob.tamed),
+      staying: Boolean(mob.staying),
+      saddled: Boolean(mob.saddled),
+      plowed: Boolean(mob.plowed),
+      packId: mob.packId ?? null,
+      name: mob.name ?? undefined,
+      vaultId: mob.vaultId ?? null,
+      bossDormant: Boolean(mob.bossDormant),
+      bossHomeX: Number.isFinite(mob.bossHomeX) ? mob.bossHomeX : null,
+      bossHomeY: Number.isFinite(mob.bossHomeY) ? mob.bossHomeY : null,
+      chargeCooldown: mob.chargeCooldown || 0,
+      stunRemaining: mob.stunRemaining || 0,
+      shellRemainingMs: mob.shellUntil > refTime ? mob.shellUntil - refTime : 0,
+      crabFleeRemainingMs: mob.crabFleeUntil > refTime ? mob.crabFleeUntil - refTime : 0,
+      puffedRemainingMs: mob.puffedUntil > refTime ? mob.puffedUntil - refTime : 0,
+      colorVariant: mob.colorVariant ?? 0,
+      swordDashCooldown: mob.swordDashCooldown || 0,
+      preyHuntCooldownHours: mob.preyHuntCooldownHours || 0,
+      preyHuntQuota: Number.isFinite(mob.preyHuntQuota) ? mob.preyHuntQuota : 0,
+      preyAttackedIds: Array.isArray(mob.preyAttackedIds) ? mob.preyAttackedIds.slice() : [],
+      rattleWarning: Boolean(mob.rattleWarning),
+      rattleLeapCooldown: mob.rattleLeapCooldown || 0,
+      slowFactor: mob.slowFactor ?? 1,
+      slowRemainingMs: mob.slowUntil > refTime ? mob.slowUntil - refTime : 0,
+      fuseRemaining: mob.fuseRemaining ?? null,
       fleeRemainingMs: mob.fleeUntil > refTime ? mob.fleeUntil - refTime : 0,
       attackRemainingMs: mob.attackAt > refTime ? mob.attackAt - refTime : 0,
       nextDecisionRemainingMs: mob.nextDecisionAt > refTime ? mob.nextDecisionAt - refTime : 0,
@@ -591,12 +627,16 @@
       placedObjects: placedList,
       farm: farmEntries,
       farmVisited: state.farmVisited ? [...state.farmVisited] : [],
-      farmTrees: state.farmTrees ? [...state.farmTrees] : [],
+      farmTrees: state.farmTrees
+        ? (typeof state.farmTrees.get === "function" ? [...state.farmTrees.entries()] : [...state.farmTrees])
+        : [],
       lastRiceScan: state.lastRiceScan ? { ...state.lastRiceScan } : null,
       explored: serializeExplored(state.explored),
       lastExploredTileX: state.lastExploredTileX ?? null,
       lastExploredTileY: state.lastExploredTileY ?? null,
       lastExploredRadius: state.lastExploredRadius ?? null,
+      instantiatedStructures: state.instantiatedStructures ? [...state.instantiatedStructures] : [],
+      desertVaults: state.desertVaults ? [...state.desertVaults.entries()] : [],
       mobs,
       drops,
       mobSpawnTimer: state.mobSpawnTimer ?? 0.8,
@@ -615,6 +655,8 @@
       lastExploredTileX: game.lastExploredTileX,
       lastExploredTileY: game.lastExploredTileY,
       lastExploredRadius: game.lastExploredRadius,
+      instantiatedStructures: game.instantiatedStructures,
+      desertVaults: game.desertVaults,
       mobs: game.mobs,
       drops: game.drops,
       mobSpawnTimer: game.mobSpawnTimer,
@@ -644,6 +686,8 @@
         depth: node.depth || 0,
         seed: node.seed ?? game.seed,
         debug: Boolean(node.debug),
+        kind: node.kind || nodeState.world?.kind || null,
+        theme: node.theme || nodeState.world?.theme || null,
         parentIndex: node.parent ? nodesList.indexOf(node.parent) : -1,
         returnDoor: node.returnDoor ? { ...node.returnDoor } : null,
         hour: node.hour ?? 0,
@@ -674,6 +718,11 @@
       slowRemainingHours: p.slowRemainingHours || 0,
       speedFactor: p.speedFactor ?? 1,
       hallucinationRemainingHours: p.hallucinationRemainingHours || 0,
+      mushroomHallucinationHours: p.mushroomHallucinationHours || 0,
+      satietyLockHours: p.satietyLockHours || 0,
+      speedBoostRemainingHours: p.speedBoostRemainingHours || 0,
+      speedBoostFactor: p.speedBoostFactor ?? 1,
+      stunRemaining: p.stunRemaining || 0,
       deathCause: p.deathCause ? deepClone(p.deathCause) : null,
       revivalRemainingMs: p.revival ? Math.max(0, p.revival.duration - (now - p.revival.start)) : 0,
     };
@@ -719,6 +768,7 @@
       firstNightLucianHour: game.firstNightLucianHour ?? 21,
       lucianSpawnNights: game.lucianSpawnNights ? [...game.lucianSpawnNights] : [],
       isDead: Boolean(game.isDead),
+      mountedCamelId: game.mountedCamelId ?? null,
       baseRespawn: game.baseRespawn ? { ...game.baseRespawn } : null,
       lastDeath: game.lastDeath ? { ...game.lastDeath } : null,
       respawn,
@@ -730,6 +780,8 @@
       placedObjectSequence: game.placedObjectSequence || 0,
       dropSequence: game.dropSequence || 0,
       mobSequence: game.mobSequence || 0,
+      packSequence: game.packSequence || 0,
+      playerDisguise: game.playerDisguise || null,
       stormLightning: game.stormLightning ? { ...game.stormLightning } : null,
       nextLightningIn: Number.isFinite(game.nextLightningIn) ? game.nextLightningIn : 4,
       player,
@@ -949,7 +1001,11 @@
           ...(nodeData.state?.worldState || {}),
           genVersion: currentVersion,
         })
-      : Wilds.Caves.generate(nodeData.seed, nodeData.depth, Boolean(nodeData.debug));
+      : nodeData.kind === "desert_well" && Wilds.Caves?.generateDesertWell
+        ? Wilds.Caves.generateDesertWell(nodeData.seed, nodeData.depth)
+        : Wilds.Caves.generate(nodeData.seed, nodeData.depth, Boolean(nodeData.debug), {
+            theme: nodeData.theme || null,
+          });
     if (nodeData.depth > 0 && nodeData.state?.worldState && typeof rawWorld.importState === "function") {
       rawWorld.importState(nodeData.state.worldState);
     }
@@ -957,8 +1013,23 @@
     const savedState = nodeData.state || {};
     const refTime = performance.now() - (nodeData.leftAgeMs || 0);
 
+    if (Array.isArray(savedState.instantiatedStructures)) {
+      levelState.instantiatedStructures = new Set(savedState.instantiatedStructures);
+    }
+    if (Array.isArray(savedState.desertVaults)) {
+      levelState.desertVaults = new Map(savedState.desertVaults.map(([k, v]) => [k, { ...v }]));
+    }
     if (Array.isArray(savedState.farmTrees)) {
-      for (const k of savedState.farmTrees) levelState.farmTrees.add(k);
+      for (const entry of savedState.farmTrees) {
+        if (Array.isArray(entry)) {
+          const [k, feat] = entry;
+          if (typeof levelState.farmTrees.set === "function") levelState.farmTrees.set(k, Number(feat) || Wilds.FEATURE.TREE);
+          else levelState.farmTrees.add(k);
+        } else if (typeof entry === "string") {
+          if (typeof levelState.farmTrees.set === "function") levelState.farmTrees.set(entry, Wilds.FEATURE.TREE);
+          else levelState.farmTrees.add(entry);
+        }
+      }
     }
     if (Array.isArray(savedState.farmVisited)) {
       for (const k of savedState.farmVisited) levelState.farmVisited.add(k);
@@ -992,6 +1063,17 @@
         storage: Array.isArray(savedObj.storage) ? savedObj.storage.map((s) => (s ? { ...s } : null)) : null,
         fuel: savedObj.fuel !== undefined ? savedObj.fuel : null,
       };
+      if (savedObj.indestructible) obj.indestructible = true;
+      if (savedObj.activated) obj.activated = true;
+      if (savedObj.locked) obj.locked = true;
+      if (savedObj.vaultId) obj.vaultId = savedObj.vaultId;
+      if (savedObj.altarStyle) obj.altarStyle = savedObj.altarStyle;
+      if (Number.isInteger(savedObj.altarDx)) obj.altarDx = savedObj.altarDx;
+      if (Number.isInteger(savedObj.altarDy)) obj.altarDy = savedObj.altarDy;
+      if (Number.isInteger(savedObj.altarCenterTx)) obj.altarCenterTx = savedObj.altarCenterTx;
+      if (Number.isInteger(savedObj.altarCenterTy)) obj.altarCenterTy = savedObj.altarCenterTy;
+      if (savedObj.altarBrazier) obj.altarBrazier = true;
+      if (savedObj.floorStyle) obj.floorStyle = savedObj.floorStyle;
       if (savedObj.active) {
         obj.active = true;
         obj.activatedAt = Number.isFinite(savedObj.activatedAtAgeMs) ? refTime - savedObj.activatedAtAgeMs : refTime;
@@ -1026,9 +1108,10 @@
       levelState.mobs.push({
         id: m.id,
         type: m.type,
-        name: def.name,
+        name: (m.type === "wolf" && m.tamed) ? "狗" : (m.name || def.name),
         monster: Boolean(def.monster),
         aquatic: Boolean(def.aquatic),
+        amphibious: Boolean(def.amphibious),
         provoked: Boolean(m.provoked),
         maxHealth,
         health: Math.max(0, Math.min(maxHealth, Number(m.health) || maxHealth)),
@@ -1070,6 +1153,39 @@
         approachDetourSign: m.approachDetourSign || 0,
         summonerIgnite: m.summonerIgnite ? { ...m.summonerIgnite } : null,
         summonerWeakUntil: m.summonerWeakUntil || 0,
+        tamed: Boolean(m.tamed),
+        staying: Boolean(m.staying),
+        saddled: Boolean(m.saddled),
+        plowed: Boolean(m.plowed),
+        packId: m.packId ?? null,
+        cactusAvoid: null,
+        cactusDetour: null,
+        nextCactusAt: 0,
+        nextMatAt: 0,
+        vaultId: m.vaultId ?? null,
+        bossDormant: Boolean(m.bossDormant),
+        bossHomeX: Number.isFinite(m.bossHomeX) ? m.bossHomeX : null,
+        bossHomeY: Number.isFinite(m.bossHomeY) ? m.bossHomeY : null,
+        chargeCooldown: m.chargeCooldown || 0,
+        stunRemaining: m.stunRemaining || 0,
+        shellUntil: m.shellRemainingMs > 0 ? refTime + m.shellRemainingMs : 0,
+        crabFleeUntil: m.crabFleeRemainingMs > 0 ? refTime + m.crabFleeRemainingMs : 0,
+        puffed: m.puffedRemainingMs > 0,
+        puffedUntil: m.puffedRemainingMs > 0 ? refTime + m.puffedRemainingMs : 0,
+        colorVariant: Number.isFinite(m.colorVariant) ? m.colorVariant : 0,
+        swordDash: null,
+        swordDashCooldown: m.swordDashCooldown || 0,
+        preyHuntCooldownHours: Math.max(0, Number(m.preyHuntCooldownHours) || 0),
+        preyHuntQuota: m.preyHuntQuota > 0
+          ? m.preyHuntQuota
+          : ((m.type === "shark" || m.type === "swordfish" || m.type === "anglerfish") ? (Math.random() < 0.5 ? 1 : 2) : 0),
+        preyAttackedIds: Array.isArray(m.preyAttackedIds) ? m.preyAttackedIds.slice() : [],
+        rattleWarning: Boolean(m.rattleWarning),
+        rattleLeapCooldown: m.rattleLeapCooldown || 0,
+        slowFactor: m.slowFactor ?? 1,
+        slowUntil: m.slowRemainingMs > 0 ? refTime + m.slowRemainingMs : 0,
+        fuseRemaining: m.fuseRemaining ?? null,
+        recentDamageLog: [],
         hitFlashUntil: m.hitFlashRemainingMs > 0 ? refTime + m.hitFlashRemainingMs : 0,
         dying: false,
         deathStartedAt: 0,
@@ -1136,6 +1252,8 @@
     const treeNodes = nodeEntries.map((nd) => ({
       seed: nd.seed,
       debug: Boolean(nd.debug),
+      kind: nd.kind || null,
+      theme: nd.theme || null,
       depth: nd.depth || 0,
       parent: null,
       returnDoor: nd.returnDoor ? { ...nd.returnDoor } : null,
@@ -1229,13 +1347,28 @@
     game.player.slowRemainingHours = sp.slowRemainingHours || 0;
     game.player.speedFactor = sp.speedFactor ?? 1;
     game.player.hallucinationRemainingHours = sp.hallucinationRemainingHours || 0;
+    game.player.mushroomHallucinationHours = sp.mushroomHallucinationHours || 0;
+    game.hallucinationPhantoms = [];
+    game.player.satietyLockHours = sp.satietyLockHours || 0;
+    game.player.speedBoostRemainingHours = sp.speedBoostRemainingHours || 0;
+    game.player.speedBoostFactor = sp.speedBoostFactor ?? 1;
+    game.player.stunRemaining = sp.stunRemaining || 0;
     game.player.deathCause = sp.deathCause ? deepClone(sp.deathCause) : null;
     game.player.revival = sp.revivalRemainingMs > 0
       ? { start: now - (3000 - sp.revivalRemainingMs), duration: 3000, progress: (3000 - sp.revivalRemainingMs) / 3000 }
       : null;
+    game.mountedCamelId = snapshot.mountedCamelId ?? null;
+    game.explosionEffects = [];
+    game.hammerCharge = null;
+    game.nextCactusDamageAt = 0;
     game.player.isBlockedTile = (tx, ty) => game.isGroundBlockedForCreature(tx, ty);
     game.player.isSupportedTile = (tx, ty) => game.hasWaterSupport(tx, ty);
-    game.player.isBlockedArea = (l, t, r, b) => game.groundAreaBlocked(l, t, r, b);
+    game.player.isBlockedArea = (l, t, r, b) => game.groundAreaBlocked(l, t, r, b) ||
+      (Boolean(game.mountedCamelId) && Boolean(game.areaTouchesDeepWaterForMount?.(l, t, r, b)));
+    game.player.isBlockedByMob = (x, y) => Boolean(game.stepBlockedByPlayerMobCollision?.(x, y));
+    game.syncMountedCamel?.();
+    if (game.bossBannerEl) game.bossBannerEl.hidden = true;
+    game.syncBossUI?.();
     game.player.isDiving = game.player.waterDepth === 2;
     game.player.isWading = game.player.waterDepth === 1;
     game.lastPlayerSafe = snapshot.lastPlayerSafe ? { ...snapshot.lastPlayerSafe } : { x: game.player.x, y: game.player.y };
@@ -1255,7 +1388,13 @@
     }
     game.placedObjectSequence = maxObjId;
     game.dropSequence = snapshot.dropSequence || 0;
-    game.mobSequence = snapshot.mobSequence || 0;
+    let maxMobId = snapshot.mobSequence || 0;
+    for (const mob of activeNode.state.mobs || []) {
+      if (mob.id > maxMobId) maxMobId = mob.id;
+    }
+    game.mobSequence = maxMobId;
+    game.packSequence = snapshot.packSequence || 0;
+    game.playerDisguise = snapshot.playerDisguise || null;
     game.stormLightning = snapshot.stormLightning ? { ...snapshot.stormLightning } : null;
     game.nextLightningIn = Number.isFinite(snapshot.nextLightningIn) ? snapshot.nextLightningIn : 4;
     game.skillKeyPreferences = new Map(snapshot.skillKeyPreferences || []);
@@ -1278,7 +1417,15 @@
     game.portalSequence = 0;
     game.waterEffects = [];
     game.waterJet = null;
+    game.desertVfx = [];
     game.combatMusicUntil = 0;
+    if (!game.world?.depth && game.desertVaults?.size && game.player && !game.isDead) {
+      for (const vault of game.desertVaults.values()) {
+        if (vault.state === "active" && game.isInsideDesertVault?.(vault, game.player.tileX, game.player.tileY)) {
+          vault.trappedPlayer = true;
+        }
+      }
+    }
     game.renderer?.setWorld(game.world);
     game.invalidateRooms?.();
     game.setCameraLocked?.(true);

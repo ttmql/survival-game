@@ -249,12 +249,12 @@ test('hardcore caves match normal cave lava density and terrain across all depth
     assert.equal(hg.world.lava.size,sg.world.lava.size,`CaveTree depth=${depth} hardcore lava matches survival`);
   }
 });
-test('survival caps animals at 10 while hardcore doubles surface caps, sets cave monster cap to 15 without quiet cooldown',()=>{
+test('survival and hardcore cap each animal faction at 15 while keeping monster caps (8/12) and cave cap (2/15 without quiet cooldown)',()=>{
   const realGame=(mode,{terrain=W.TERRAIN.GRASS,waterDepth=0,depth=0}={})=>{
     const g=game();
     delete g.updateSpawner;
     delete g.wanderMob;
-    g.animalTarget=5;g.monsterTarget=3;g.mobSpawnTimer=0;
+    g.animalTarget=5;g.monsterTarget=4;g.mobSpawnTimer=0;
     g.weatherSeed=123;
     g.clock={hours:22,day:1,lighting:{darkness:0.9}};
     g.world={depth,findSpawn:()=>({tx:0,ty:0}),terrainAt:()=>terrain,waterDepthAt:()=>waterDepth,featureAt:()=>W.FEATURE.NONE};
@@ -262,19 +262,22 @@ test('survival caps animals at 10 while hardcore doubles surface caps, sets cave
     g.setGameMode(mode);
     return g;
   };
-  for(const [mode,expected] of [['survival',{timer:0.8,land:10,monsters:6,fish:6,sharks:2,cave:2,cage:10}],['hardcore',{timer:0.4,land:20,monsters:12,fish:12,sharks:4,cave:15,cage:20}]]){
+  for(const [mode,expected] of [['survival',{timer:0.8,factionCap:15,oceanCap:30,monsters:8,cave:2,cage:10}],['hardcore',{timer:0.4,factionCap:15,oceanCap:30,monsters:12,cave:15,cage:20}]]){
     const surface=realGame(mode);
     surface.mobSpawnTimer=0;
     surface.updateSpawner(0.1);
     assert.equal(surface.mobSpawnTimer,expected.timer);
-    for(let i=0;i<240;i++){surface.mobSpawnTimer=0;surface.updateSpawner(0.1);}
-    assert.equal(surface.mobs.filter(m=>!m.monster&&!m.aquatic).length,expected.land,`${mode} land cap`);
+    for(let i=0;i<300;i++){surface.mobSpawnTimer=0;surface.updateSpawner(0.1);}
+    assert.equal(surface.mobs.filter(m=>!m.monster&&!m.aquatic).length,expected.factionCap,`${mode} meadow faction cap`);
     assert.equal(surface.mobs.filter(m=>m.monster&&!m.fromCage).length,expected.monsters,`${mode} monster cap`);
 
+    const desert=realGame(mode,{terrain:W.TERRAIN.DESERT});
+    for(let i=0;i<300;i++){desert.mobSpawnTimer=0;desert.updateSpawner(0.1);}
+    assert.equal(desert.mobs.filter(m=>!m.monster&&!m.aquatic).length,expected.factionCap,`${mode} desert faction cap`);
+
     const ocean=realGame(mode,{terrain:W.TERRAIN.OCEAN,waterDepth:2});
-    for(let i=0;i<240;i++){ocean.mobSpawnTimer=0;ocean.updateSpawner(0.1);}
-    assert.equal(ocean.mobs.filter(m=>m.type==='small_fish').length,expected.fish,`${mode} small_fish cap`);
-    assert.equal(ocean.mobs.filter(m=>m.type==='shark').length,expected.sharks,`${mode} shark cap`);
+    for(let i=0;i<300;i++){ocean.mobSpawnTimer=0;ocean.updateSpawner(0.1);}
+    assert.equal(ocean.mobs.filter(m=>m.aquatic).length,expected.oceanCap,`${mode} ocean faction cap`);
 
     const cave=realGame(mode,{terrain:W.TERRAIN.ROCK,depth:1});
     for(let i=0;i<200;i++){cave.mobSpawnTimer=0;cave.updateSpawner(0.1);}
@@ -389,11 +392,65 @@ test('hardcore makes land animals, aquatic animals and monsters immediately appr
   }
 
   const normalGame=setup('survival');
-  for(const [type,tx] of [['sheep',20],['zombie',20],['zombie',40],['savage_archer',40]]){
+  normalGame.mobs=[];
+  const survivalSheep=normalGame.spawnMob('sheep',20,0);
+  normalGame.updateMobs(0.1,1000);
+  assert.equal(survivalSheep.approachingPlayer,false,'survival sheep at 20 tiles does not enter approach mode');
+
+  for(const tx of [20,35]){
+    for(const type of ['zombie','savage_archer','spider','nailong','dark_lucian']){
+      normalGame.mobs=[];
+      const mob=normalGame.spawnMob(type,tx,0);
+      const startDist=Math.hypot(mob.x-normalGame.player.x,mob.y-normalGame.player.y);
+      for(let i=0;i<10;i++)normalGame.updateMobs(0.1,1000+i*100);
+      assert.equal(mob.aggro,false,`survival ${type} at ${tx} tiles outside view stays unaggroed`);
+      assert.equal(mob.approachingPlayer,true,`survival ${type} at ${tx} tiles enters approach mode`);
+      assert.ok(Math.hypot(mob.x-normalGame.player.x,mob.y-normalGame.player.y)<startDist,`survival ${type} at ${tx} tiles slowly approaches player`);
+    }
+    const survivalEndermanGame=setup('survival',{terrain:()=>W.TERRAIN.ROCK,depth:1});
+    const enderman=survivalEndermanGame.spawnMob('enderman',tx,0);
+    const eStart=Math.hypot(enderman.x-survivalEndermanGame.player.x,enderman.y-survivalEndermanGame.player.y);
+    for(let i=0;i<10;i++)survivalEndermanGame.updateMobs(0.1,1000+i*100);
+    assert.equal(enderman.aggro,false);
+    assert.equal(enderman.provoked,false);
+    assert.equal(enderman.approachingPlayer,true,`survival cave enderman at ${tx} tiles enters approach mode`);
+    assert.ok(Math.hypot(enderman.x-survivalEndermanGame.player.x,enderman.y-survivalEndermanGame.player.y)<eStart);
+  }
+
+  for(const [type,tx] of [['zombie',36],['zombie',40],['savage_archer',40]]){
     normalGame.mobs=[];
     const mob=normalGame.spawnMob(type,tx,0);
     normalGame.updateMobs(0.1,1000);
-    assert.equal(mob.approachingPlayer,false,`survival ${type} at ${tx} tiles does not enter approach mode`);
+    assert.equal(mob.approachingPlayer,false,`survival ${type} beyond 35 tiles (${tx}) does not enter approach mode`);
+  }
+
+  const inViewEndermanGame=setup('survival',{terrain:()=>W.TERRAIN.ROCK,depth:1});
+  const inViewEnderman=inViewEndermanGame.spawnMob('enderman',5,0);
+  inViewEndermanGame.updateMobs(0.1,1000);
+  assert.equal(inViewEnderman.provoked,false);
+  assert.equal(inViewEnderman.approachingPlayer,false,'neutral enderman inside view does not approach in survival');
+
+  const creativeGame=setup('creative');
+  const creativeZombie=creativeGame.spawnMob('zombie',20,0);
+  creativeGame.updateMobs(0.1,1000);
+  assert.equal(creativeZombie.approachingPlayer,false,'creative mode monsters do not approach');
+
+  const speedRealRandom=Math.random;
+  Math.random=()=>0.5;
+  try{
+    const slowGame=setup('survival'), fastGame=setup('hardcore');
+    slowGame.weatherAt=()=>'clear';
+    fastGame.weatherAt=()=>'clear';
+    const slowZombie=slowGame.spawnMob('zombie',20,0), fastZombie=fastGame.spawnMob('zombie',20,0);
+    const slowStart=slowZombie.x, fastStart=fastZombie.x;
+    for(let i=0;i<10;i++){
+      slowGame.updateMobs(0.1,1000+i*100);
+      fastGame.updateMobs(0.1,1000+i*100);
+    }
+    const ratio=(slowStart-slowZombie.x)/(fastStart-fastZombie.x);
+    assert.ok(ratio>0.4 && ratio<0.5,`survival monster approach speed should be ~0.45x hardcore, got ${ratio}`);
+  }finally{
+    Math.random=speedRealRandom;
   }
 
   const detourGame=setup('hardcore',{feature:(tx,ty)=>(tx===19&&Math.abs(ty)<=1)?W.FEATURE.TREE:W.FEATURE.NONE});

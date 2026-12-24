@@ -90,4 +90,31 @@ test("incremental exploration reveals the same circle during movement and telepo
   }
 });
 
+test("dug grass tiles can still be tilled by both ordinary hoes and gold hoe skill", () => {
+  const g = game();
+  const dug = new Set(["0,0", "1,0", "2,0"]);
+  g.world.isDug = (tx, ty) => dug.has(`${tx},${ty}`);
+  g.world.waterDepthAt = () => 0;
+  g.initFarming();
+  g.withinRange = () => true;
+  g.audio = { playDig() {}, cue() {} };
+
+  g.inventory.equipment[0] = { itemId: "wood_hoe", count: 1, durability: 20 };
+  g.selectedSlot = { area: "equipment", index: 0 };
+  g.useFarmItem(0, 0);
+  assert.equal(g.farm.get("0,0")?.soil, true, "ordinary hoe tills dug grass tile");
+  assert.equal(g.inventory.equipment[0].durability, 19);
+
+  g.inventory.equipment[1] = { itemId: "gold_hoe", count: 1, durability: 30 };
+  g.skillReadyAtByItem = new Map();
+  g.pointerInside = true;
+  g.pointerClientX = 100;
+  g.pointerClientY = 100;
+  g.getPointerWorldPosition = () => ({ x: 1.5 * W.CONFIG.TILE_SIZE, y: 0.5 * W.CONFIG.TILE_SIZE });
+  g.useMiningSkill({ area: "equipment", index: 1, item: W.ITEMS.gold_hoe, stack: g.inventory.equipment[1] });
+  assert.equal(g.farm.get("1,0")?.soil, true, "gold hoe skill tills dug grass tile 1,0");
+  assert.equal(g.farm.get("2,0")?.soil, true, "gold hoe skill tills dug grass tile 2,0");
+  assert.equal(g.inventory.equipment[1].durability, 25);
+});
+
 console.log('Farming checks passed, including fertilizer progress, instant tree maturity, no consumption on invalid targets and distinct item art.');

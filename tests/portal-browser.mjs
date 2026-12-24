@@ -8,7 +8,7 @@ try {
   await send("Page.enable");await send("Runtime.enable");await send("Page.navigate",{url});
   for(let i=0;i<100;i++){if(await evaluate("!!globalThis.wildsGame"))break;await delay(100);}
   const mouse=await evaluate(`(()=>{
-    const g=wildsGame;g.beginGameFromStart();g.updateSpawner=()=>{};g.spawnFirstNightLucian=()=>false;g.updateSurvival=()=>{};
+    const g=wildsGame;g.beginGameFromStart();g.weatherSeed=undefined;g.updateSpawner=()=>{};g.spawnFirstNightLucian=()=>false;g.updateSurvival=()=>{};
     g.mobs=[];g.placedObjects.clear();g.placedObjectTiles.clear();g.invalidateRooms();g.farm.clear();
     g.world.terrainAt=()=>Wilds.TERRAIN.GRASS;g.world.featureAt=()=>Wilds.FEATURE.NONE;g.world.waterDepthAt=()=>0;g.world.isDug=()=>false;
     g.player.x=10;g.player.y=10;g.lastPlayerSafe={x:10,y:10};g.clock.setTimeOfDay(22);g.wanderMob=()=>{};
@@ -117,11 +117,12 @@ try {
     g.getPointerWorldPosition=()=>({x:10,y:110});g.holyGunTime=200;g.pointerInside=true;g.paused=false;g.lastFrameTime=0;})()`);
   await send("Input.dispatchKeyEvent",{type:"keyDown",code:"Digit1",key:"1"});
   await send("Input.dispatchKeyEvent",{type:"keyUp",code:"Digit1",key:"1"});
-  await send("Input.dispatchKeyEvent",{type:"keyDown",code:"KeyD",key:"d"});await delay(850);
+  await send("Input.dispatchKeyEvent",{type:"keyDown",code:"KeyD",key:"d"});
+  for(let i=0;i<60;i++){if(await evaluate("(wildsGame.portalEffects[0]?.age||0)>=0.6"))break;await delay(100);}
   await send("Input.dispatchKeyEvent",{type:"keyUp",code:"KeyD",key:"d"});await delay(100);
   const escaped=await evaluate(`(()=>{const g=wildsGame,c=g.portalEffects[0];return {age:c.age,distance:Math.hypot(g.player.x-c.ends[0].x,g.player.y-c.ends[0].y),x:g.player.x,y:g.player.y};})()`);
   assert(escaped.age<1.5);assert(escaped.distance>30);
-  await delay(3100);
+  for(let i=0;i<120;i++){if(await evaluate("wildsGame.portalEffects.length===0"))break;await delay(150);}
   assert.equal(await evaluate("wildsGame.portalEffects.length"),0);
   assert.deepEqual(await evaluate("({x:wildsGame.player.x,y:wildsGame.player.y,frozen:wildsGame.player.portalFrozen})"),{x:escaped.x,y:escaped.y,frozen:false});
   // M-map targeting uses real mouse/key events, including drag-to-pan.

@@ -40,6 +40,12 @@
       this.deathCause = null;
       this.summonerSpeedFactor = 1;
       this.summonerShielded = false;
+      this.hammerInvincible = false;
+      this.infiniteOxygen = false;
+      this.mountWaterBreathing = false;
+      this.mountSpeedFactor = 1;
+      this.seagrassSpeed = 1;
+      this.sandstormWind = null;
       // Base unarmed damage; the game adds the held weapon's attackBonus.
       this.baseAttackDamage = 5;
       this.attackDamage = this.baseAttackDamage;
@@ -76,44 +82,93 @@
      */
     update(dt, axisX, axisY, sprinting) {
       if (this.portalFrozen) { this.moving = false; this.speed = 0; return; }
+      if (this.stunRemaining > 0) {
+        this.stunRemaining = Math.max(0, this.stunRemaining - dt);
+        axisX = 0;
+        axisY = 0;
+      }
       let dx = axisX;
       let dy = axisY;
       const length = Math.hypot(dx, dy);
 
       this.moving = length > 0.001;
+      const wind = this.sandstormWind;
+      const hasWind = Boolean(wind && (Math.abs(wind.x) > 1e-6 || Math.abs(wind.y) > 1e-6));
 
-      if (!this.moving) {
+      if (!this.moving && !hasWind) {
         this.speed = 0;
         return;
       }
 
-      dx /= length;
-      dy /= length;
-
-      const targetSpeed = (sprinting ? CONFIG.PLAYER_SPRINT_SPEED : CONFIG.PLAYER_SPEED) *
-        (this.weatherSpeed ?? 1) * this.speedFactor * this.summonerSpeedFactor * (this.creative && this.fastTravel ? 5 : 1);
-      this.speed = targetSpeed;
-
-      // Resolve axes independently so the player can slide along a tree.
-      const stepX = dx * targetSpeed * dt;
-      const stepY = dy * targetSpeed * dt;
-
-      if (stepX && this.canOccupy(this.x + stepX, this.y)) {
-        this.x += stepX;
-      }
-
-      if (stepY && this.canOccupy(this.x, this.y + stepY)) {
-        this.y += stepY;
-      }
-
-      // Horizontal movement takes visual precedence on diagonals.
-      if (Math.abs(dx) >= Math.abs(dy)) {
-        this.facing = dx > 0 ? "right" : "left";
+      if (this.moving) {
+        dx /= length;
+        dy /= length;
       } else {
-        this.facing = dy > 0 ? "down" : "up";
+        dx = 0;
+        dy = 0;
       }
 
-      this.walkPhase = (this.walkPhase + dt * (sprinting ? 2.55 : 2.05)) % 1;
+      const mountFactor = this.mountSpeedFactor ?? 1;
+      const boostFactor = this.speedBoostFactor ?? 1;
+      const baseSpeed = (sprinting ? CONFIG.PLAYER_SPRINT_SPEED : CONFIG.PLAYER_SPEED) *
+        (hasWind ? 1 : (this.weatherSpeed ?? 1)) * this.speedFactor * boostFactor * this.summonerSpeedFactor *
+        (this.seagrassSpeed ?? 1) * mountFactor * (this.creative && this.fastTravel ? 5 : 1);
+
+      let stepX = 0;
+      let stepY = 0;
+      if (hasWind) {
+        const vx = (this.moving ? dx * baseSpeed * 0.7 : 0) + wind.x;
+        const vy = (this.moving ? dy * baseSpeed * 0.7 : 0) + wind.y;
+        this.speed = Math.hypot(vx, vy);
+        stepX = vx * dt;
+        stepY = vy * dt;
+      } else {
+        this.speed = baseSpeed;
+        stepX = dx * baseSpeed * dt;
+        stepY = dy * baseSpeed * dt;
+      }
+
+      // Resolve axes independently with binary-search clamping so sprinting or
+      // large dt steps slide flush against walls, cacti and mobs without gaps.
+      const canMoveTo = (nx, ny) =>
+        this.canOccupy(nx, ny) &&
+        !(typeof this.isBlockedByMob === "function" && this.isBlockedByMob(nx, ny));
+      const moveAxis = (delta, isX) => {
+        if (!delta) return;
+        const targetX = isX ? this.x + delta : this.x;
+        const targetY = isX ? this.y : this.y + delta;
+        if (canMoveTo(targetX, targetY)) {
+          if (isX) this.x = targetX;
+          else this.y = targetY;
+          return;
+        }
+        let lo = 0;
+        let hi = delta;
+        for (let i = 0; i < 5; i += 1) {
+          const mid = (lo + hi) * 0.5;
+          const mx = isX ? this.x + mid : this.x;
+          const my = isX ? this.y : this.y + mid;
+          if (canMoveTo(mx, my)) lo = mid;
+          else hi = mid;
+        }
+        if (lo) {
+          if (isX) this.x += lo;
+          else this.y += lo;
+        }
+      };
+      moveAxis(stepX, true);
+      moveAxis(stepY, false);
+
+      if (this.moving) {
+        // Horizontal movement takes visual precedence on diagonals.
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          this.facing = dx > 0 ? "right" : "left";
+        } else {
+          this.facing = dy > 0 ? "down" : "up";
+        }
+
+        this.walkPhase = (this.walkPhase + dt * (sprinting ? 2.55 : 2.05) * mountFactor) % 1;
+      }
     }
 
     /**
@@ -161,7 +216,12 @@
       this.isDiving = inWater;
       this.isWading = depth === 1;
 
-      if (inWater) {
+      if (this.infiniteOxygen) {
+        this.oxygen = this.maxOxygen;
+        return;
+      }
+
+      if (inWater && !this.mountWaterBreathing) {
         if (this.oxygen > 0) {
           this.oxygen = Math.max(0, this.oxygen - dt * CONFIG.OXYGEN_DRAIN_PER_SECOND);
         } else {
@@ -178,13 +238,20 @@
     // Poison stacks by extending duration and adding total damage, which is
     // then spread evenly across the remaining hours in updateEffects.
     takeDamage(amount, cause = { type: "unknown" }) {
-      if (this.creative || this.portalFrozen || this.summonerShielded || this.health <= 0 || !Number.isFinite(amount) || amount <= 0) return;
+      if (this.creative || this.portalFrozen || this.summonerShielded || this.hammerInvincible || this.health <= 0 || !Number.isFinite(amount) || amount <= 0) return;
       this.health = Math.max(0, this.health - amount);
       // Freeze the actual lethal source; later damage cannot overwrite it.
       if (this.health <= 0) this.deathCause = { ...cause };
     }
 
     clearNegativeEffects() {
+      this.clearDebuffs();
+      this.satietyLockHours = 0;
+      this.speedBoostRemainingHours = 0;
+      this.speedBoostFactor = 1;
+    }
+
+    clearDebuffs() {
       this.manureDietHours = 0;
       this.poisonRemainingHours = 0;
       this.poisonDamageRemaining = 0;
@@ -192,6 +259,30 @@
       this.slowRemainingHours = 0;
       this.speedFactor = 1;
       this.hallucinationRemainingHours = 0;
+      this.mushroomHallucinationHours = 0;
+      this.stunRemaining = 0;
+    }
+
+    applySpeedBoost(gameHours, factor = 1.3) {
+      if (this.creative) return;
+      const hours = Math.max(0, Number(gameHours) || 0);
+      if (hours <= 0) return;
+      this.speedBoostRemainingHours = Math.max(this.speedBoostRemainingHours || 0, hours);
+      this.speedBoostFactor = Math.max(this.speedBoostFactor || 1, Number(factor) || 1.3);
+    }
+
+    applySatietyLock(gameHours) {
+      if (this.creative) return;
+      const hours = Math.max(0, Number(gameHours) || 0);
+      if (hours <= 0) return;
+      this.satietyLockHours = Math.max(this.satietyLockHours || 0, hours);
+    }
+
+    applyStun(seconds) {
+      if (this.creative || this.hammerInvincible) return;
+      const sec = Math.max(0, Number(seconds) || 0);
+      if (sec <= 0) return;
+      this.stunRemaining = Math.max(this.stunRemaining || 0, sec);
     }
 
     applyHallucination(gameHours) {
@@ -201,8 +292,15 @@
       this.hallucinationRemainingHours = Math.max(this.hallucinationRemainingHours || 0, hours);
     }
 
-    applyPoison(damage, gameHours, source = null) {
+    applyMushroomHallucination(gameHours) {
       if (this.creative) return;
+      const hours = Math.max(0, Number(gameHours) || 0);
+      if (hours <= 0) return;
+      this.mushroomHallucinationHours = Math.max(this.mushroomHallucinationHours || 0, hours);
+    }
+
+    applyPoison(damage, gameHours, source = null) {
+      if (this.creative || this.hammerInvincible) return;
       const hours = Math.max(0, Number(gameHours) || 0);
       const total = Math.max(0, Number(damage) || 0);
       if (hours <= 0 || total <= 0) return;
@@ -213,7 +311,7 @@
     }
 
     applySlow(gameHours, factor) {
-      if (this.creative) return;
+      if (this.creative || this.hammerInvincible) return;
       const hours = Math.max(0, Number(gameHours) || 0);
       if (hours <= 0) return;
       this.slowRemainingHours = Math.max(this.slowRemainingHours, hours);
@@ -261,6 +359,22 @@
 
       if (this.hallucinationRemainingHours > 0) {
         this.hallucinationRemainingHours = Math.max(0, this.hallucinationRemainingHours - hours);
+      }
+
+      if (this.mushroomHallucinationHours > 0) {
+        this.mushroomHallucinationHours = Math.max(0, this.mushroomHallucinationHours - hours);
+      }
+
+      if (this.satietyLockHours > 0) {
+        this.satietyLockHours = Math.max(0, this.satietyLockHours - hours);
+      }
+
+      if (this.speedBoostRemainingHours > 0) {
+        this.speedBoostRemainingHours = Math.max(0, this.speedBoostRemainingHours - hours);
+        if (this.speedBoostRemainingHours <= 0) {
+          this.speedBoostRemainingHours = 0;
+          this.speedBoostFactor = 1;
+        }
       }
     }
   }

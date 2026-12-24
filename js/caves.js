@@ -32,6 +32,15 @@
     const debugDoor = game.seedText === "12345678" ? { tx: 2, ty: 1, to: 1, debug: true } : null;
     return (x, y) => {
       if (debugDoor && x === 2 && y === 1) return debugDoor;
+      const desertRegion = world.desertRegionAt?.(x, y);
+      if (desertRegion) {
+        const wells = desertRegion.wells || (desertRegion.well ? [desertRegion.well] : []);
+        for (const w of wells) {
+          if (w.tx === x && w.ty === y) {
+            return { tx: x, ty: y, to: 1, kind: "desert_well", guaranteed: true };
+          }
+        }
+      }
       const a = Math.floor(x / SURFACE_CELL_W);
       const b = Math.floor(y / SURFACE_CELL_H);
       const id = packTile(a, b);
@@ -42,9 +51,11 @@
           const n = Math.floor(hash2(a, b, world.seed ^ Math.imul(i + 1, 7919)) * SURFACE_CELL_AREA);
           const tx = a * SURFACE_CELL_W + (n % SURFACE_CELL_W);
           const ty = b * SURFACE_CELL_H + Math.floor(n / SURFACE_CELL_W);
-          if (world.terrainAt(tx, ty) === T.OCEAN || world.featureAt(tx, ty) !== F.NONE ||
-              game.objectsAt(tx, ty).length || game.farm.has(key(tx, ty))) continue;
-          door = { tx, ty, to: 1 };
+          const terrain = world.terrainAt(tx, ty);
+          if (terrain === T.OCEAN || terrain === T.LAVA || world.isProtectedDesertTile?.(tx, ty) ||
+              world.featureAt(tx, ty) !== F.NONE || game.objectsAt(tx, ty).length ||
+              game.farm.has(key(tx, ty))) continue;
+          door = { tx, ty, to: 1, ...(terrain === T.DESERT ? { theme: "desert" } : {}) };
           break;
         }
         cache.set(id, door);
@@ -54,7 +65,83 @@
     };
   }
 
-  function generate(seed, depth, debug = false) {
+  function generateDesertWell(seed) {
+    let seq = 0;
+    const rand = () => hash2(++seq, 9, seed ^ 0x62a9d41f);
+    const int = n => Math.floor(rand() * n);
+    const floor = new Map();
+    const lava = new Map();
+    const length = 34 + int(7);
+    const spine = [];
+    let y = 0;
+
+    const carveWaterPool = (cx, cy, rx, ry) => {
+      for (let dy = -ry; dy <= ry; dy++) {
+        for (let dx = -rx; dx <= rx; dx++) {
+          floor.set(packTile(cx + dx, cy + dy), T.OCEAN);
+        }
+      }
+    };
+
+    carveWaterPool(0, 0, 1, 1);
+    for (let x = 0; x < length; x++) {
+      if (x > 2 && x < length - 2 && rand() < 0.38) {
+        y = Math.max(-4, Math.min(4, y + (rand() < 0.5 ? -1 : 1)));
+      }
+      spine.push(y);
+      carveWaterPool(x, y, 0, 1);
+    }
+
+    const endX = length - 1;
+    const endY = spine[endX];
+    carveWaterPool(endX, endY, 2, 2);
+
+    const entrance = { tx: 0, ty: 0, to: 0, kind: "desert_well" };
+    const doors = new Map([[key(0, 0), entrance]]);
+    const chestTx = endX + 1;
+    const chestTy = endY;
+    const wellChest = {
+      tx: chestTx,
+      ty: chestTy,
+      loot: [
+        { itemId: "desert_core_fragment", count: 3 + int(3) },
+        { itemId: "mount_saddle", count: 1 },
+        { itemId: "iron_pickaxe", count: 1, durability: Wilds.ITEMS.iron_pickaxe.maxDurability },
+      ],
+    };
+
+    const lights = [
+      { x: 0.5 * S, y: 0.5 * S, radius: 5 * S, strength: 0.85 },
+      { x: (chestTx + 0.5) * S, y: (chestTy + 0.5) * S, radius: 5.5 * S, strength: 0.9 },
+    ];
+
+    const terrainAt = (tx, ty) => floor.get(packTile(Math.floor(tx), Math.floor(ty))) ?? T.BEDROCK;
+    return {
+      seed,
+      depth: 1,
+      kind: "desert_well",
+      theme: "desert_well",
+      noMonsters: true,
+      entrance,
+      doors,
+      lava,
+      lights,
+      wellChest,
+      length,
+      terrainAt,
+      entranceAt: (tx, ty) => doors.get(key(tx, ty)),
+      waterDepthAt: (tx, ty) => Number(terrainAt(tx, ty) === T.OCEAN),
+      featureAt: (tx, ty) => (terrainAt(tx, ty) === T.BEDROCK ? F.BEDROCK : F.NONE),
+      removeFeatureAt() {},
+      isDug: () => false,
+      markDug() {},
+      quench: () => false,
+      exportState: () => ({}),
+      importState() {},
+    };
+  }
+
+  function generate(seed, depth, debug = false, options = {}) {
     let seq = 0;
     const rand = () => hash2(++seq, depth, seed);
     const int = n => Math.floor(rand() * n);
@@ -241,6 +328,7 @@
       const loot = [
         { itemId: "ancient_gem", count: 1 + int(3) },
         { itemId: "summoner_bracelet", count: 1, durability: Wilds.ITEMS.summoner_bracelet.maxDurability },
+        { itemId: "mount_saddle", count: 1 },
       ];
       const ids = ["coal", ...Wilds.MINERALS.filter(m => m.weights[2]).map(m => m.id)];
       for (let n = 2 + int(4); n > 0; n--) {
@@ -342,9 +430,11 @@
       quenched.add(k);
       return true;
     }
+    const theme = options?.theme || null;
     return {
       seed,
       depth,
+      theme,
       oreBase,
       farEnd,
       rotation,
@@ -413,7 +503,16 @@
     const wrapped = { ...world };
     const base = wrapped.featureAt;
     const remove = wrapped.removeFeatureAt;
-    wrapped.featureAt = (x, y) => farmTrees.has(key(x, y)) ? F.TREE : base(x, y);
+    wrapped.featureAt = (x, y) => {
+      const k = key(x, y);
+      if (typeof farmTrees.get === "function") {
+        const feat = farmTrees.get(k);
+        if (feat != null) return feat;
+      } else if (farmTrees.has(k)) {
+        return F.TREE;
+      }
+      return base(x, y);
+    };
     wrapped.removeFeatureAt = (x, y) => {
       farmTrees.delete(key(x, y));
       remove?.(x, y);
@@ -439,6 +538,9 @@
     mobs: () => [],
     projectiles: () => [],
     giftEffects: () => [],
+    explosionEffects: () => [],
+    instantiatedStructures: () => new Set(),
+    desertVaults: () => new Map(),
     mobSpawnTimer: () => 0.8,
   });
 
@@ -446,7 +548,7 @@
     FIELDS: Object.freeze(Object.keys(LEVEL_STATE_FACTORIES)),
 
     create(world) {
-      const ctx = { world, farmTrees: new Set() };
+      const ctx = { world, farmTrees: Wilds.FarmFeatures ? new Wilds.FarmFeatures() : new Map() };
       const state = {};
       for (const field of LevelState.FIELDS) {
         state[field] = LEVEL_STATE_FACTORIES[field](ctx);
@@ -498,6 +600,23 @@
       const here=this.current, g=this.game;
       const local=g.nearestRespawnStele(g.player.x,g.player.y);
       if(local) return local;
+      const ancestorDoor=new Map();
+      for(let child=here;child.parent;child=child.parent) {
+        if(child.returnDoor) ancestorDoor.set(child.parent,child.returnDoor);
+      }
+      const nearestSteleTo=(steles,refDoor)=>{
+        const list=[...steles];
+        if(refDoor && Number.isFinite(refDoor.tx) && Number.isFinite(refDoor.ty)) {
+          let best=null, bestDist=Infinity;
+          for(const stele of list) {
+            if(!Number.isFinite(stele?.tx) || !Number.isFinite(stele?.ty)) continue;
+            const d=(stele.tx-refDoor.tx)**2+(stele.ty-refDoor.ty)**2;
+            if(d<bestDist) { best=stele; bestDist=d; }
+          }
+          if(best) return best;
+        }
+        return choose(list);
+      };
       const groups=[];
       for(let n=here.parent;n;n=n.parent) groups.push([n]);
       let level=[here];
@@ -508,7 +627,7 @@
       for(let d=1;d<=3;d++) groups.push(this.nodes.filter(n=>n.depth===d));
       for(const group of groups) {
         const node=choose(group.filter(n=>n!==here && n.state.activeRespawnSteles.size));
-        if(node) return {...choose([...node.state.activeRespawnSteles]),node};
+        if(node) return {...nearestSteleTo(node.state.activeRespawnSteles,ancestorDoor.get(node)),node};
       }
       return null;
     }
@@ -517,13 +636,27 @@
       const g=this.game, p=g.player, from=this.current;
       const door=g.world.entranceAt(p.tileX,p.tileY);
       if(!door || p.portalFrozen || !g.canUseWorldInput()) return false;
+      const mount=g.getMountedMob?.() || null;
+      if(mount) {
+        const idx=g.mobs.indexOf(mount);
+        if(idx>=0) g.mobs.splice(idx,1);
+      }
       const id=key(door.tx,door.ty);
       let next=from.parent, exit=from.returnDoor;
       if(door.to>from.depth) {
         next=from.children.get(id);
         if(!next) {
           const seed=Math.floor(hash2(door.tx,door.ty,g.world.seed^0x61d82b39)*4294967296);
-          next={seed,debug:from.debug||door.debug,depth:door.to,parent:from,returnDoor:door,children:new Map()};
+          next={
+            seed,
+            debug:from.debug||door.debug,
+            depth:door.to,
+            kind:door.kind||"cave",
+            theme:door.theme||from.theme||null,
+            parent:from,
+            returnDoor:door,
+            children:new Map(),
+          };
           from.children.set(id,next);
           this.nodes.push(next);
         }
@@ -533,6 +666,22 @@
       exit ??= g.world.entrance;
       p.x=(exit.tx+.5)*S;
       p.y=(exit.ty+.5)*S;
+      if(mount) {
+        mount.id=++g.mobSequence;
+        mount.x=p.x;
+        mount.y=p.y;
+        mount.lastSafeX=p.x;
+        mount.lastSafeY=p.y;
+        mount.attackAt=0;
+        mount.fleeUntil=0;
+        mount.hitFlashUntil=0;
+        mount.nextDecisionAt=0;
+        mount.cactusAvoid=null;
+        mount.cactusDetour=null;
+        g.mobs.push(mount);
+        g.mountedCamelId=mount.id;
+        p.mountSpeedFactor=g.mountSpeedFor?.(mount) ?? 1.5;
+      }
       g.lastPlayerSafe={x:p.x,y:p.y};
       g.audio?.field?.listen(g);
       const sound = next.depth === 0 ? "surface" : from.depth === 0 ? "descend" :
@@ -562,7 +711,10 @@
       if(node.state) {
         LevelState.apply(g, node.state);
       } else {
-        const levelState = LevelState.create(generate(node.seed, node.depth, node.debug));
+        const levelWorld = node.kind === "desert_well"
+          ? generateDesertWell(node.seed)
+          : generate(node.seed, node.depth, node.debug, { theme: node.theme || null });
+        const levelState = LevelState.create(levelWorld);
         LevelState.apply(g, levelState);
         const room=g.world.dungeon;
         if(room) {
@@ -581,6 +733,12 @@
           room.chest=chest;
           room.loot.forEach((stack,i)=>chest.storage[i]=stack);
         }
+        const wc=g.world.wellChest;
+        if(wc) {
+          const chest=g.addPlacedObject(Wilds.ITEMS.storage_chest,wc.tx,wc.ty,[{tx:wc.tx,ty:wc.ty}]);
+          g.world.wellChest.chest=chest;
+          wc.loot.forEach((stack,i)=>chest.storage[i]={...stack});
+        }
       }
       g.mapTerrainVersion = (g.mapTerrainVersion || 0) + 1;
       g.invalidateRooms();
@@ -597,6 +755,7 @@
         for(const mob of g.mobs) {
           if(mob.summonerIgnite) mob.summonerIgnite.next+=away;
           if(mob.summonerWeakUntil) mob.summonerWeakUntil+=away;
+          if(mob.preyHuntCooldownHours>0) mob.preyHuntCooldownHours=Math.max(0,mob.preyHuntCooldownHours-hours);
           for(const k of ["attackAt","deathStartedAt","fleeUntil","hitFlashUntil","nextDecisionAt"]) {
             if(mob[k]) mob[k]+=now-node.left;
           }
@@ -613,5 +772,5 @@
     }
   }
   Wilds.LevelState = LevelState;
-  Wilds.Caves = { generate, CaveTree, surfaceDoors };
+  Wilds.Caves = { generate, generateDesertWell, CaveTree, surfaceDoors };
 })();

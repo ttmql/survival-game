@@ -3,7 +3,7 @@ import vm from "node:vm";
 
 const MODULE_GROUPS = {
   renderer: ["renderer", "renderer-world", "renderer-entities", "renderer-lighting"],
-  game: ["game", "game-farming", "game-map", "game-mobs", "game-skills", "game-ui"],
+  game: ["game", "game-farming", "game-map", "game-mobs", "game-desert", "game-skills", "game-ui"],
 };
 
 export function loadScripts(context, names) {

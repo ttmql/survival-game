@@ -12,13 +12,86 @@
   const NAILONG_FIRE_START_HALF_WIDTH = 3;
   const NAILONG_FIRE_END_HALF_WIDTH = 14;
   const NAILONG_FIRE_DAMAGE = 15;
+  const FACTION_ANIMAL_CAP = 15;
+  const POND_FISH_CAP = 2;
+  const FACTION_ANIMAL_CAPS = Object.freeze({ ocean: 30, meadow: 15, desert: 15 });
+  const FACTION_ANIMAL_WEIGHTS = Object.freeze({
+    ocean: Object.freeze([
+      ["small_fish", 10], ["shark", 1], ["turtle", 1], ["crab", 1],
+      ["pufferfish", 1], ["swordfish", 1], ["manta_ray", 1],
+      ["glow_jellyfish", 1], ["anglerfish", 1],
+    ]),
+    lake: Object.freeze([
+      ["small_fish", 10], ["shark", 1], ["turtle", 1], ["crab", 1],
+      ["pufferfish", 1], ["swordfish", 1], ["anglerfish", 1],
+    ]),
+    meadow: Object.freeze([["sheep", 1], ["pig", 1], ["cow", 1], ["algorithm_chicken", 1], ["wolf", 1]]),
+    desert: Object.freeze([["scorpion", 1], ["camel", 1], ["ostrich", 1], ["hyena", 1], ["rattlesnake", 0.25]]),
+  });
+  function buildFactionSpawnTable(densityEntries) {
+    const rows = [];
+    for (const [type, densityWeight] of densityEntries) {
+      const pack = MOB_TYPES[type]?.pack;
+      if (pack) {
+        const [minPack, maxPack] = pack;
+        const sizeCount = maxPack - minPack + 1;
+        for (let count = minPack; count <= maxPack; count += 1) {
+          rows.push(Object.freeze({
+            type,
+            count,
+            spawnWeight: densityWeight / (sizeCount * count),
+          }));
+        }
+      } else {
+        rows.push(Object.freeze({ type, count: 1, spawnWeight: densityWeight }));
+      }
+    }
+    return Object.freeze(rows);
+  }
+  const FACTION_SPAWN_TABLES = Object.freeze({
+    ocean: buildFactionSpawnTable(FACTION_ANIMAL_WEIGHTS.ocean),
+    lake: buildFactionSpawnTable(FACTION_ANIMAL_WEIGHTS.lake),
+    meadow: buildFactionSpawnTable(FACTION_ANIMAL_WEIGHTS.meadow),
+    desert: buildFactionSpawnTable(FACTION_ANIMAL_WEIGHTS.desert),
+  });
+  const OCEAN_DEEP_SOLO_WEIGHTS = Object.freeze(
+    FACTION_ANIMAL_WEIGHTS.ocean.filter(([type]) => type !== "small_fish" && type !== "crab" && type !== "turtle")
+  );
+  const LAKE_DEEP_SOLO_WEIGHTS = Object.freeze(
+    FACTION_ANIMAL_WEIGHTS.lake.filter(([type]) => type !== "small_fish" && type !== "crab" && type !== "turtle")
+  );
+  const FISH_PREDATORS = new Set(["shark", "swordfish", "anglerfish"]);
+  const SWORDFISH_WINDUP_SECONDS = 0.45;
+  const SWORDFISH_DASH_SECONDS = 0.34;
+  const SWORDFISH_DASH_SPEED = 240;
+  const SWORDFISH_DASH_COOLDOWN = 4;
+  const PREDATOR_HUNT_TILES = 7;
+  const SMALL_FISH_FEAR_TILES = 5;
+  const PREDATOR_BITE_COOLDOWN_MS = 1100;
+  const PREDATOR_HUNT_COOLDOWN_HOURS = 24;
+  const SHORE_WANDER_MAX_TILES = 4;
+  Wilds._game.POND_FISH_CAP = POND_FISH_CAP;
+  Wilds._game.FACTION_ANIMAL_CAPS = FACTION_ANIMAL_CAPS;
+  Wilds._game.FACTION_ANIMAL_WEIGHTS = FACTION_ANIMAL_WEIGHTS;
+  Wilds._game.FACTION_SPAWN_TABLES = FACTION_SPAWN_TABLES;
+  const MEADOW_SOLO_ANIMALS = ["sheep", "pig", "cow", "algorithm_chicken"];
+  const DESERT_SOLO_WEIGHTS = Object.freeze(FACTION_ANIMAL_WEIGHTS.desert.filter(([type]) => type !== "hyena"));
+  const LARGE_COLLISION_MOBS = new Set(["camel", "cow", "nailong", "desert_lord", "shark", "turtle", "manta_ray", "swordfish"]);
+  const SMALL_COLLISION_MOBS = new Set(["algorithm_chicken", "small_fish", "crab", "pufferfish", "glow_jellyfish"]);
+  const PLAYER_COLLISION_RADIUS = 5.5;
+  const SAVAGE_DETECT_TILES = 4.5;
+  const DOG_ATTACK_DAMAGE = 20;
+  const DOG_ATTACK_COOLDOWN_MS = 900;
+  const WOLF_SHEEP_COOLDOWN_MS = 1000;
+  const PACK_COHESION_TILES = 3.2;
+  const ENCLOSURE_WALL_TYPES = new Set(["wall", "desert_wall", "dungeon_wall", "wood_door", "desert_door"]);
 
   Object.assign(Wilds.Game.prototype, {
     applyDaylightDamage(dt) {
       if (dt <= 0 || this.world?.depth || this.weatherAt() === "storm") return;
       const now = performance.now();
       for (const mob of this.mobs) {
-        if (!mob.monster || mob.dying || mob.portalFrozen || this.closedRoomAtPosition(mob.x, mob.y)) continue;
+        if (!mob.monster || mob.dying || mob.portalFrozen || mob.type === "desert_lord" || mob.vaultId || this.closedRoomAtPosition(mob.x, mob.y)) continue;
         mob.health = Math.max(0, mob.health - 10 * dt * this.mobDamageMultiplier(mob));
         mob.hitFlashUntil = now + 120;
         if (mob.health <= 0) {
@@ -36,6 +109,7 @@
         name: definition.name,
         monster: definition.monster,
         aquatic: Boolean(definition.aquatic),
+        amphibious: Boolean(definition.amphibious),
         provoked: false,
         maxHealth: definition.maxHealth,
         health: definition.maxHealth,
@@ -78,6 +152,25 @@
         dying: false,
         deathStartedAt: 0,
         deathDuration: MOB_DEATH_ANIMATION_MS,
+        packId: null,
+        plowed: false,
+        cactusAvoid: null,
+        cactusDetour: null,
+        nextCactusAt: 0,
+        nextMatAt: 0,
+        shellUntil: 0,
+        crabFleeUntil: 0,
+        puffed: false,
+        puffedUntil: 0,
+        colorVariant: type === "small_fish" ? Math.floor(Math.random() * 5) : 0,
+        swordDash: null,
+        swordDashCooldown: 0,
+        preyHuntCooldownHours: 0,
+        preyHuntQuota: FISH_PREDATORS.has(type) ? (Math.random() < 0.5 ? 1 : 2) : 0,
+        preyAttackedIds: [],
+        rattleWarning: false,
+        rattleHissCooldown: 0,
+        rattleLeapCooldown: 0,
       };
       this.mobs.push(mob);
       return mob;
@@ -88,7 +181,7 @@
     noteRoomFixtureChange(object, added) {
       const count = this.placedObjects.size;
       if (this.roomTopologyDirty || !this.roomIndex || this.roomObjectCount !== count + (added ? -1 : 1) ||
-          object.type === "roof" || Wilds.Buildings.isBlocking(object)) {
+          Wilds.Buildings.isRoof(object) || Wilds.Buildings.isBlocking(object)) {
         this.invalidateRooms();
         return;
       }
@@ -135,9 +228,60 @@
         Math.abs((tile.ty + 0.5) * CONFIG.TILE_SIZE - y) <= halfHeight);
     },
 
+    isInsideWalledEnclosure(tx, ty) {
+      if (!this.placedObjects || this.placedObjects.size < 4 || !this.placedObjectTiles?.size) return false;
+      const hasWallOrDoor = (x, y) => Boolean(this.objectsAt?.(x, y)?.some((o) => ENCLOSURE_WALL_TYPES.has(o.type)));
+      if (hasWallOrDoor(tx, ty)) return true;
+      const MAX_RAY = 24;
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dy] of dirs) {
+        let hit = false;
+        for (let step = 1; step <= MAX_RAY; step += 1) {
+          if (hasWallOrDoor(tx + dx * step, ty + dy * step)) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) return false;
+      }
+      const MAX_FLOOD = 256;
+      const visited = new Set([this.tileKey(tx, ty)]);
+      const queue = [[tx, ty]];
+      let head = 0;
+      while (head < queue.length) {
+        const [cx, cy] = queue[head++];
+        for (const [dx, dy] of dirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (hasWallOrDoor(nx, ny)) continue;
+          const key = this.tileKey(nx, ny);
+          if (visited.has(key)) continue;
+          if (visited.size >= MAX_FLOOD) return false;
+          visited.add(key);
+          queue.push([nx, ny]);
+        }
+      }
+      return true;
+    },
+
+    animalSpawnAllowed(tx, ty) {
+      if (!this.world || this.world.depth) return false;
+      const x = Math.floor(tx);
+      const y = Math.floor(ty);
+      if (this.world.entranceAt?.(x, y)) return false;
+      if (this.objectsAt?.(x, y)?.length > 0) return false;
+      if (this.farm?.get?.(this.tileKey(x, y))?.soil) return false;
+      if (this.getRoomIndex().at(x, y)) return false;
+      if (this.isTileInsideAnyDesertVault?.(x, y)) return false;
+      if (this.isInsideWalledEnclosure(x, y)) return false;
+      return true;
+    },
+
     monsterSpawnAllowed(tx, ty, knownUnlit = false) {
       if (this.world?.depth && (this.world.terrainAt(tx, ty) !== TERRAIN.ROCK ||
           this.isMobInView({ x: (tx + 0.5) * CONFIG.TILE_SIZE, y: (ty + 0.5) * CONFIG.TILE_SIZE }))) return false;
+      const vault = !this.world?.depth && this.findDesertVaultAt?.(tx, ty);
+      if (vault && !this.instantiatedStructures?.has(vault.id)) return false;
       const x = (tx + 0.5) * CONFIG.TILE_SIZE, y = (ty + 0.5) * CONFIG.TILE_SIZE;
       const rooms = this.getRoomIndex();
       const room = rooms.at(tx, ty);
@@ -164,6 +308,16 @@
          rooms.at(this.player.tileX, this.player.tileY) === room) return true;
       if (this.world?.lava && !room) {
         for (const l of this.world.lava.values()) if ((x - l.x) ** 2 + (y - l.y) ** 2 < l.radius ** 2) return true;
+      }
+      if (!room && typeof this.world?.lavaLightsNear === "function") {
+        for (const l of this.world.lavaLightsNear(x, y, 220, 220)) {
+          if ((x - l.x) ** 2 + (y - l.y) ** 2 < l.radius ** 2) return true;
+        }
+      }
+      if (!room && this.world?.lights?.length) {
+        for (const l of this.world.lights) {
+          if ((x - l.x) ** 2 + (y - l.y) ** 2 < (l.radius || 160) ** 2) return true;
+        }
       }
       return rooms.hasStaticLightAt(x, y, room);
     },
@@ -204,7 +358,7 @@
         const ty = py + Math.round(Math.sin(angle) * distance);
         if (!this.isWithinMobRange((tx + 0.5) * CONFIG.TILE_SIZE, (ty + 0.5) * CONFIG.TILE_SIZE)) continue;
         if (Math.abs(tx - px) <= 12 && Math.abs(ty - py) <= 7.5) continue;
-        if (monster && !this.monsterSpawnAllowed(tx, ty)) continue;
+        if (monster ? !this.monsterSpawnAllowed(tx, ty) : !this.animalSpawnAllowed(tx, ty)) continue;
         if (this.world.terrainAt(tx, ty) === TERRAIN.OCEAN && (this.world.waterDepthAt?.(tx, ty) === 1 || !this.hasWaterSupport(tx, ty))) continue;
         if (this.isGroundBlockedForCreature(tx, ty)) continue;
         if (!this.mobCanOccupy((tx + 0.5) * CONFIG.TILE_SIZE, (ty + 0.5) * CONFIG.TILE_SIZE)) continue;
@@ -228,22 +382,271 @@
       return this.isHardcore?.() ? 2 : 1;
     },
 
-    spawnAquaticPopulation() {
-      const S = CONFIG.TILE_SIZE;
-      const scale = this.mobDensityScale();
-      for (const [type, baseLimit] of [["small_fish", 6], ["shark", 2]]) {
-        const limit = baseLimit * scale;
-        if (this.mobs.filter(m => m.type === type && !m.dying).length >= limit || Math.random() > 0.55) continue;
-        for (let attempt = 0; attempt < 40; attempt++) {
-          const angle = Math.random() * Math.PI * 2, radius = 13 + Math.random() * (CONFIG.MOB_ACTIVE_RADIUS - 13);
-          const tx = this.player.tileX + Math.round(Math.cos(angle) * radius);
-          const ty = this.player.tileY + Math.round(Math.sin(angle) * radius);
-          const wx = (tx + 0.5) * S, wy = (ty + 0.5) * S;
-          if (!this.isWithinMobRange(wx, wy)) continue;
-          if (Math.abs(wx - this.player.x) <= CONFIG.VIEW_WIDTH / 2 && Math.abs(wy - this.player.y) <= CONFIG.VIEW_HEIGHT / 2) continue;
-          if (this.mobCanOccupy(wx, wy, { aquatic: true })) { this.spawnMob(type, tx, ty); break; }
+    isPlayerDisguisedAsCreature() {
+      return Boolean(
+        this.playerDisguise &&
+        this.playerDisguise !== "player" &&
+        MOB_TYPES[this.playerDisguise] &&
+        this.passiveSlot?.("illusion")
+      );
+    },
+
+    isDisguisedFromMob(mob, distance = Infinity) {
+      if (!mob || !this.isPlayerDisguisedAsCreature()) return false;
+      if (mob.provoked || mob.tamed || mob.type === "desert_lord") return false;
+      if (mob.type === "savage_archer" && distance <= SAVAGE_DETECT_TILES * CONFIG.TILE_SIZE) return false;
+      return true;
+    },
+
+    mobFaction(mob) {
+      if (!mob || mob.monster || mob.tamed || mob.dying || mob.vaultId || mob.type === "desert_lord") return null;
+      return MOB_TYPES[mob.type]?.faction || null;
+    },
+
+    countFactionAnimals() {
+      const counts = { meadow: 0, desert: 0, ocean: 0 };
+      for (const mob of this.mobs) {
+        const faction = this.mobFaction(mob);
+        if (faction && counts[faction] != null) counts[faction] += 1;
+      }
+      return counts;
+    },
+
+    waterBodyMatchesGroup(body, bodyGroup) {
+      if (!bodyGroup) return true;
+      if (bodyGroup === "pond") return body === "pond";
+      if (bodyGroup === "lake") return body === "lake";
+      if (bodyGroup === "oceanOrRiver") return body === "ocean" || body === "river";
+      return body === bodyGroup;
+    },
+
+    nearestOceanBodyAt(tx, ty, maxR = 3) {
+      let bestDist = Infinity;
+      let bestBody = null;
+      for (let oy = -maxR; oy <= maxR; oy += 1) {
+        for (let ox = -maxR; ox <= maxR; ox += 1) {
+          if (this.world.terrainAt(tx + ox, ty + oy) !== TERRAIN.OCEAN) continue;
+          const d = Math.hypot(ox, oy);
+          if (d < bestDist) {
+            bestDist = d;
+            bestBody = this.world.waterBodyAt?.(tx + ox, ty + oy) || "ocean";
+          }
         }
       }
+      return bestDist <= maxR ? bestBody : null;
+    },
+
+    countPondFish(pondId) {
+      if (!pondId) return 0;
+      const S = CONFIG.TILE_SIZE;
+      let count = 0;
+      for (const mob of this.mobs) {
+        if (!mob || mob.dying || mob.monster || mob.tamed) continue;
+        if (mob.spawnPondId === pondId) {
+          count += 1;
+          continue;
+        }
+        const tx = Math.floor(mob.x / S);
+        const ty = Math.floor(mob.y / S);
+        if (this.world.pondIdAt?.(tx, ty) === pondId) count += 1;
+      }
+      return count;
+    },
+
+    findFactionSpawnTile(faction, options = null) {
+      if (this.world?.depth) return null;
+      const S = CONFIG.TILE_SIZE;
+      const px = this.player.tileX;
+      const py = this.player.tileY;
+      const bodyGroup = options?.bodyGroup || null;
+      for (let attempt = 0; attempt < 48; attempt += 1) {
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 13 + Math.random() * (CONFIG.MOB_ACTIVE_RADIUS - 13);
+        const tx = px + Math.round(Math.cos(angle) * distance);
+        const ty = py + Math.round(Math.sin(angle) * distance);
+        const wx = (tx + 0.5) * S, wy = (ty + 0.5) * S;
+        if (!this.isWithinMobRange(wx, wy)) continue;
+        if (Math.abs(wx - this.player.x) <= CONFIG.VIEW_WIDTH / 2 && Math.abs(wy - this.player.y) <= CONFIG.VIEW_HEIGHT / 2) continue;
+        if (!this.animalSpawnAllowed(tx, ty)) continue;
+        const terrain = this.world.terrainAt(tx, ty);
+        if (faction === "ocean") {
+          const mode = options?.mode || (options?.shallowOnly ? "shallow" : "deep");
+          const depth = this.world.waterDepthAt?.(tx, ty) ?? 2;
+          if (mode === "shoreLand") {
+            if (terrain === TERRAIN.OCEAN || terrain === TERRAIN.LAVA || terrain === TERRAIN.BEDROCK) continue;
+            if (this.isGroundBlockedForCreature(tx, ty)) continue;
+            const nearBody = this.nearestOceanBodyAt(tx, ty, 3);
+            if (!nearBody || !this.waterBodyMatchesGroup(nearBody, bodyGroup)) continue;
+            if (this.mobCanOccupy(wx, wy, { aquatic: true, amphibious: true, type: "crab" })) return { tx, ty };
+            continue;
+          }
+          if (terrain !== TERRAIN.OCEAN || this.hasWaterSupport(tx, ty)) continue;
+          const body = this.world.waterBodyAt?.(tx, ty) || "ocean";
+          if (!this.waterBodyMatchesGroup(body, bodyGroup)) continue;
+          if (mode === "shallow") {
+            if (depth !== 1) continue;
+            if (this.mobCanOccupy(wx, wy, { aquatic: true, amphibious: true, type: "turtle" })) return { tx, ty };
+            continue;
+          }
+          if (mode === "anyOcean") {
+            const testMob = body === "pond" ? { aquatic: true, type: "small_fish" } : { aquatic: true, type: "pufferfish" };
+            if (this.mobCanOccupy(wx, wy, testMob)) return { tx, ty };
+            continue;
+          }
+          if (depth !== 2) continue;
+          if (this.mobCanOccupy(wx, wy, { aquatic: true })) return { tx, ty };
+          continue;
+        }
+        if (faction === "meadow" && terrain !== TERRAIN.GRASS && terrain !== TERRAIN.ROCK) continue;
+        if (faction === "desert" && terrain !== TERRAIN.DESERT) continue;
+        if (this.isGroundBlockedForCreature(tx, ty)) continue;
+        if (!this.mobCanOccupy(wx, wy)) continue;
+        return { tx, ty };
+      }
+      return null;
+    },
+
+    rollWeightedAnimal(entries) {
+      let total = 0;
+      for (const [, weight] of entries) total += weight;
+      let roll = Math.random() * total;
+      for (const [type, weight] of entries) {
+        roll -= weight;
+        if (roll < 0) return type;
+      }
+      return entries[entries.length - 1][0];
+    },
+
+    rollFactionSpawn(faction) {
+      const table = FACTION_SPAWN_TABLES[faction];
+      let total = 0;
+      for (const entry of table) total += entry.spawnWeight;
+      let roll = Math.random() * total;
+      for (const entry of table) {
+        roll -= entry.spawnWeight;
+        if (roll < 0) return entry;
+      }
+      return table[table.length - 1];
+    },
+
+    rollOceanAnimalType() {
+      return this.rollFactionSpawn("ocean").type;
+    },
+
+    rollMeadowAnimalType() {
+      return this.rollFactionSpawn("meadow").type;
+    },
+
+    rollDesertAnimalType() {
+      return this.rollFactionSpawn("desert").type;
+    },
+
+    spawnPackMobs(type, anchorTx, anchorTy, count, options = null) {
+      const def = MOB_TYPES[type];
+      if (!def || count <= 0) return [];
+      const minPack = def.pack?.[0] || 2;
+      const isOcean = def.faction === "ocean";
+      const bodyGroup = options?.bodyGroup || null;
+      const radius = isOcean ? 3 : 2;
+      const candidates = [];
+      for (let oy = -radius; oy <= radius; oy += 1) {
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          candidates.push([ox, oy]);
+        }
+      }
+      candidates.sort((a, b) => (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]));
+      const validTiles = [];
+      for (const [ox, oy] of candidates) {
+        const tx = anchorTx + ox, ty = anchorTy + oy;
+        const terrain = this.world.terrainAt(tx, ty);
+        if (def.faction === "meadow" && terrain !== TERRAIN.GRASS && terrain !== TERRAIN.ROCK) continue;
+        if (def.faction === "desert" && terrain !== TERRAIN.DESERT) continue;
+        if (isOcean) {
+          const depth = this.world.waterDepthAt?.(tx, ty) ?? 2;
+          if (terrain !== TERRAIN.OCEAN || depth !== 2 || this.hasWaterSupport(tx, ty)) continue;
+          const body = this.world.waterBodyAt?.(tx, ty) || "ocean";
+          if (!this.waterBodyMatchesGroup(body, bodyGroup)) continue;
+        }
+        const wx = (tx + 0.5) * CONFIG.TILE_SIZE, wy = (ty + 0.5) * CONFIG.TILE_SIZE;
+        if (!this.isWithinMobRange(wx, wy)) continue;
+        if (!this.animalSpawnAllowed(tx, ty)) continue;
+        if (!this.mobCanOccupy(wx, wy, isOcean ? { aquatic: true, type } : null)) continue;
+        validTiles.push({ tx, ty });
+      }
+      if (validTiles.length < minPack) return [];
+      const targetCount = Math.min(count, validTiles.length);
+      const packId = `${type}_${this.packSequence = (this.packSequence || 0) + 1}`;
+      const spawned = [];
+      for (let i = 0; i < targetCount; i += 1) {
+        const tile = validTiles[i];
+        const mob = this.spawnMob(type, tile.tx, tile.ty);
+        if (mob) {
+          mob.packId = packId;
+          spawned.push(mob);
+        }
+      }
+      return spawned;
+    },
+
+    spawnAquaticPopulation() {
+      const counts = this.countFactionAnimals();
+      const cap = FACTION_ANIMAL_CAPS.ocean;
+      if (counts.ocean >= cap || Math.random() > 0.65) return;
+      const remaining = cap - counts.ocean;
+
+      // Pick an aquatic anchor first so spawn table & per-pond cap follow the actual water body.
+      const anchor = this.findFactionSpawnTile("ocean", { mode: "anyOcean" });
+      if (!anchor) return;
+      const body = this.world.waterBodyAt?.(anchor.tx, anchor.ty) || "ocean";
+
+      // Small pond: small_fish only, capped at 2 per individual pond.
+      if (body === "pond") {
+        const pondId = this.world.pondIdAt?.(anchor.tx, anchor.ty) || `pond_tile:${anchor.tx},${anchor.ty}`;
+        if (this.countPondFish(pondId) >= POND_FISH_CAP) return;
+        const fish = this.spawnMob("small_fish", anchor.tx, anchor.ty);
+        if (fish) fish.spawnPondId = pondId;
+        return;
+      }
+
+      const isLake = body === "lake";
+      const bodyGroup = isLake ? "lake" : "oceanOrRiver";
+      const tableKey = isLake ? "lake" : "ocean";
+      const soloWeights = isLake ? LAKE_DEEP_SOLO_WEIGHTS : OCEAN_DEEP_SOLO_WEIGHTS;
+      const pick = this.rollFactionSpawn(tableKey);
+
+      if (pick.type === "small_fish") {
+        const deepSpot = this.findFactionSpawnTile("ocean", { mode: "deep", bodyGroup });
+        if (!deepSpot) return;
+        if (remaining >= 5) {
+          const packSize = Math.min(remaining, pick.count);
+          const pack = this.spawnPackMobs("small_fish", deepSpot.tx, deepSpot.ty, packSize, { bodyGroup });
+          if (pack.length) return;
+        }
+        const fallback = this.rollWeightedAnimal(soloWeights);
+        this.spawnMob(fallback, deepSpot.tx, deepSpot.ty);
+        return;
+      }
+      if (pick.type === "turtle") {
+        const shallowSpot = this.findFactionSpawnTile("ocean", { mode: "shallow", bodyGroup });
+        if (shallowSpot) { this.spawnMob("turtle", shallowSpot.tx, shallowSpot.ty); return; }
+        const deepSpot = this.findFactionSpawnTile("ocean", { mode: "deep", bodyGroup });
+        if (deepSpot) this.spawnMob(this.rollWeightedAnimal(soloWeights), deepSpot.tx, deepSpot.ty);
+        return;
+      }
+      if (pick.type === "crab") {
+        const shoreSpot = this.findFactionSpawnTile("ocean", { mode: "shoreLand", bodyGroup });
+        if (shoreSpot) { this.spawnMob("crab", shoreSpot.tx, shoreSpot.ty); return; }
+        const deepSpot = this.findFactionSpawnTile("ocean", { mode: "deep", bodyGroup });
+        if (deepSpot) this.spawnMob(this.rollWeightedAnimal(soloWeights), deepSpot.tx, deepSpot.ty);
+        return;
+      }
+      if (pick.type === "pufferfish" || pick.type === "manta_ray") {
+        const spot = this.findFactionSpawnTile("ocean", { mode: "anyOcean", bodyGroup });
+        if (spot) this.spawnMob(pick.type, spot.tx, spot.ty);
+        return;
+      }
+      const deepSpot = this.findFactionSpawnTile("ocean", { mode: "deep", bodyGroup });
+      if (deepSpot) this.spawnMob(pick.type, deepSpot.tx, deepSpot.ty);
     },
 
     updateCage(dt) {
@@ -279,44 +682,71 @@
     },
 
     updateSpawner(dt) {
+      if (this.world?.noMonsters) return;
       this.updateCage(dt);
       if (this.world?.depth && !this.isHardcore?.() && this.world.quietUntil > this.clock.day * 24 + this.clock.hours) return;
       this.mobSpawnTimer -= dt;
       if (this.mobSpawnTimer > 0) return;
       const scale = this.mobDensityScale();
       this.mobSpawnTimer = 0.8 / scale;
-      if (!this.world?.depth) this.spawnAquaticPopulation();
+      if (!this.world?.depth && this.animalTarget !== 0) {
+        const counts = this.countFactionAnimals();
+        if (counts.ocean < FACTION_ANIMAL_CAPS.ocean) this.spawnAquaticPopulation();
+        if (counts.meadow < FACTION_ANIMAL_CAPS.meadow && Math.random() < 0.85) {
+          const spot = this.findFactionSpawnTile("meadow");
+          if (spot) {
+            const remaining = FACTION_ANIMAL_CAPS.meadow - counts.meadow;
+            const pick = this.rollFactionSpawn("meadow");
+            if (pick.type === "wolf" && remaining >= 2) {
+              const packSize = Math.min(remaining, pick.count);
+              const pack = this.spawnPackMobs("wolf", spot.tx, spot.ty, packSize);
+              if (!pack.length) {
+                const type = MEADOW_SOLO_ANIMALS[Math.floor(Math.random() * MEADOW_SOLO_ANIMALS.length)];
+                this.spawnMob(type, spot.tx, spot.ty);
+              }
+            } else {
+              const type = pick.type === "wolf"
+                ? MEADOW_SOLO_ANIMALS[Math.floor(Math.random() * MEADOW_SOLO_ANIMALS.length)]
+                : pick.type;
+              this.spawnMob(type, spot.tx, spot.ty);
+            }
+          }
+        }
+        if (counts.desert < FACTION_ANIMAL_CAPS.desert && Math.random() < 0.85) {
+          const spot = this.findFactionSpawnTile("desert");
+          if (spot) {
+            const remaining = FACTION_ANIMAL_CAPS.desert - counts.desert;
+            const pick = this.rollFactionSpawn("desert");
+            if (pick.type === "hyena" && remaining >= 3) {
+              const packSize = Math.min(remaining, pick.count);
+              const pack = this.spawnPackMobs("hyena", spot.tx, spot.ty, packSize);
+              if (!pack.length) {
+                const type = this.rollWeightedAnimal(DESERT_SOLO_WEIGHTS);
+                this.spawnMob(type, spot.tx, spot.ty);
+              }
+            } else {
+              const type = pick.type === "hyena"
+                ? this.rollWeightedAnimal(DESERT_SOLO_WEIGHTS)
+                : pick.type;
+              this.spawnMob(type, spot.tx, spot.ty);
+            }
+          }
+        }
+      }
 
-      let visibleAnimals = 0;
       let visibleMonsters = 0;
-      let totalAnimals = 0;
       let totalMonsters = 0;
       for (const mob of this.mobs) {
-        if (!mob.monster && !mob.aquatic) {
-          totalAnimals += 1;
-          if (this.isMobInView(mob)) visibleAnimals += 1;
-        } else if (mob.monster && !mob.fromCage) {
+        if (mob.tamed || mob.vaultId || mob.type === "desert_lord") continue;
+        if (mob.monster && !mob.fromCage) {
           totalMonsters += 1;
           if (this.isMobInView(mob)) visibleMonsters += 1;
         }
       }
 
-      const animalTarget = this.animalTarget * scale;
-      const monsterTarget = this.monsterTarget * scale;
+      const monsterTarget = this.isHardcore?.() ? 6 : this.monsterTarget;
       const caveMonsterCap = this.isHardcore?.() ? 15 : 2;
       const monsterVisibleTarget = this.world?.depth ? Math.max(monsterTarget, caveMonsterCap) : monsterTarget;
-
-      if (
-        !this.world?.depth && visibleAnimals < animalTarget &&
-        totalAnimals < animalTarget * 2 &&
-        Math.random() < 0.85
-      ) {
-        const spot = this.findMobSpawnTile(false);
-        if (spot) {
-          const types = ["sheep", "algorithm_chicken", "pig", "cow"];
-          this.spawnMob(types[Math.floor(Math.random() * types.length)], spot.tx, spot.ty);
-        }
-      }
 
       if (
         visibleMonsters < monsterVisibleTarget &&
@@ -327,11 +757,9 @@
         if (spot) {
           const x = (spot.tx + 0.5) * CONFIG.TILE_SIZE;
           const y = (spot.ty + 0.5) * CONFIG.TILE_SIZE;
-          this.spawnNaturalMonster(
-            this.rollMonsterType({ allowEnderman: !this.isOpenAirRainAt(x, y) }),
-            spot.tx,
-            spot.ty
-          );
+          const isDesertSpot = this.world.terrainAt(spot.tx, spot.ty) === TERRAIN.DESERT || this.world?.theme === "desert";
+          const type = this.rollMonsterType({ allowEnderman: !this.isOpenAirRainAt(x, y), allowCreeper: isDesertSpot });
+          this.spawnNaturalMonster(type, spot.tx, spot.ty);
         }
       }
     },
@@ -340,17 +768,27 @@
       const night = this.lucianNightKey();
       const available = !this.lucianSpawnNights?.has(night) && !(night === 1 && !this.firstNightLucianSpawned);
       const allowEnderman = options?.allowEnderman !== false;
-      const total = 27 + (allowEnderman ? 4 : 0) + (available ? 1 : 0);
+      const allowCreeper = Boolean(options?.allowCreeper);
+      const total = 27 + (allowEnderman ? 4 : 0) + (allowCreeper ? 6 : 0) + (available ? 1 : 0);
       let roll = Math.random() * total;
       if (roll < 10) return "zombie";
-      if ((roll -= 10) < 8) return "savage_archer";
-      if ((roll -= 8) < 5) return "spider";
-      if ((roll -= 5) < 4) return "nailong";
+      roll -= 10;
+      if (roll < 8) return "savage_archer";
+      roll -= 8;
+      if (roll < 5) return "spider";
+      roll -= 5;
+      if (roll < 4) return "nailong";
+      roll -= 4;
       if (allowEnderman) {
-        if ((roll -= 4) < 4) return "enderman";
-        return "dark_lucian";
+        if (roll < 4) return "enderman";
+        roll -= 4;
       }
-      return "dark_lucian";
+      if (allowCreeper) {
+        if (roll < 6) return "creeper";
+        roll -= 6;
+      }
+      if (available) return "dark_lucian";
+      return "zombie";
     },
 
     lucianNightKey() {
@@ -481,6 +919,8 @@
           (this.world.waterDepthAt?.(Math.floor(mob.x / CONFIG.TILE_SIZE), Math.floor(mob.y / CONFIG.TILE_SIZE)) ?? 2) !== 2
         )))
       );
+      const isAmphibious = Boolean(mob?.amphibious || mob?.type === "turtle" || mob?.type === "crab");
+      const isShallowAndDeep = Boolean(MOB_TYPES[mob?.type]?.shallowAndDeep);
       const halfWidth = 5;
       const minTileX = Math.floor((x - halfWidth) / CONFIG.TILE_SIZE);
       const maxTileX = Math.floor((x + halfWidth) / CONFIG.TILE_SIZE);
@@ -488,32 +928,575 @@
       const maxTileY = Math.floor((y + 6) / CONFIG.TILE_SIZE);
       for (let ty = minTileY; ty <= maxTileY; ty += 1) {
         for (let tx = minTileX; tx <= maxTileX; tx += 1) {
-          if (this.world.depth && this.world.terrainAt(tx, ty) === TERRAIN.LAVA &&
+          if (this.world.terrainAt(tx, ty) === TERRAIN.LAVA &&
             (!mob || Math.floor(mob.x / CONFIG.TILE_SIZE) !== tx || Math.floor(mob.y / CONFIG.TILE_SIZE) !== ty)) return false;
+          if (isAmphibious) continue;
           const water = this.world.terrainAt(tx, ty) === TERRAIN.OCEAN;
           // Endermen fear both shallow and deep water, including supported water tiles.
           if (mob?.type === "enderman" && water && !waterExposedEnderman) return false;
           const depth = water ? (this.world.waterDepthAt?.(tx, ty) ?? 2) : 0;
+          const pondSmallFish = water && mob?.type === "small_fish" && this.world.waterBodyAt?.(tx, ty) === "pond";
           if (mob?.aquatic
-            ? !mob.portalLandEscape && !hardcoreAquaticLand && (depth !== 2 || this.hasWaterSupport(tx, ty))
+            ? !mob.portalLandEscape && !hardcoreAquaticLand && ((isShallowAndDeep || pondSmallFish) ? (depth === 0 || this.hasWaterSupport(tx, ty)) : (depth !== 2 || this.hasWaterSupport(tx, ty)))
             : depth === 2 && !this.hasWaterSupport(tx, ty) && !mob?.deepWaterEscape && !waterExposedEnderman) return false;
         }
       }
       return true;
     },
 
+    stepBlockedByCactusAvoidance(x, y, mob, avoidCactus) {
+      if (!avoidCactus) return false;
+      if (Math.hypot(x - mob.x, y - mob.y) < 1e-5) return false;
+      const hit = this.findTouchingCactusTile?.(x, y, 5, -5, 6);
+      if (!hit) return false;
+      const currentHit = this.findTouchingCactusTile?.(mob.x, mob.y, 5, -5, 6);
+      if (!currentHit) return true;
+      return Math.hypot(x - hit.x, y - hit.y) <= Math.hypot(mob.x - hit.x, mob.y - hit.y) + 1e-4;
+    },
+
+    stepCactusDetour(mob, dx, dy, distance, now, dt) {
+      const d = mob.cactusDetour;
+      if (!d || now >= d.until || !mob.aggro || distance <= CONFIG.TILE_SIZE * 1.15) {
+        mob.cactusDetour = null;
+        return false;
+      }
+      const S = CONFIG.TILE_SIZE;
+      if ((mob.x - d.cx) * (-d.awayX) + (mob.y - d.cy) * (-d.awayY) > S * 0.7) {
+        mob.cactusDetour = null;
+        return false;
+      }
+      this.clearHardcoreApproach(mob);
+      if (now < d.pushUntil) {
+        const moved = this.moveMob(mob, d.awayX * 0.55 + d.tanX, d.awayY * 0.55 + d.tanY, dt, { avoidCactus: true });
+        if (!moved) {
+          d.tanX = -d.tanX;
+          d.tanY = -d.tanY;
+          this.moveMob(mob, d.awayX * 0.55 + d.tanX, d.awayY * 0.55 + d.tanY, dt, { avoidCactus: true });
+        }
+        return true;
+      }
+      const sideOffset = (mob.x - d.cx) * d.tanX + (mob.y - d.cy) * d.tanY;
+      const len = distance || 1;
+      const px = dx / len;
+      const py = dy / len;
+      const vx = sideOffset < S * 0.95 ? d.tanX * 0.95 + px * 0.35 : px * 0.85 + d.tanX * 0.25;
+      const vy = sideOffset < S * 0.95 ? d.tanY * 0.95 + py * 0.35 : py * 0.85 + d.tanY * 0.25;
+      const moved = this.moveMob(mob, vx, vy, dt, { avoidCactus: true });
+      if (!moved) {
+        d.tanX = -d.tanX;
+        d.tanY = -d.tanY;
+        const fx = sideOffset < S * 0.95 ? d.tanX * 0.95 + px * 0.35 : px * 0.85 + d.tanX * 0.25;
+        const fy = sideOffset < S * 0.95 ? d.tanY * 0.95 + py * 0.35 : py * 0.85 + d.tanY * 0.25;
+        this.moveMob(mob, fx, fy, dt, { avoidCactus: true });
+      }
+      return true;
+    },
+
+    mobCollisionRadius(mob) {
+      if (!mob) return 6;
+      if (LARGE_COLLISION_MOBS.has(mob.type)) return 7.5;
+      if (SMALL_COLLISION_MOBS.has(mob.type)) return 4.5;
+      return 6;
+    },
+
+    playerCollisionRadius() {
+      const mount = this.getMountedMob?.();
+      return mount ? Math.max(PLAYER_COLLISION_RADIUS, this.mobCollisionRadius(mount)) : PLAYER_COLLISION_RADIUS;
+    },
+
+    playerParticipatesInMobCollision() {
+      return Boolean(this.player && !this.isDead && !this.player.portalFrozen && !this.hammerCharge && !this.player.revival);
+    },
+
+    mobParticipatesInCollision(mob) {
+      return Boolean(mob && !mob.dying && !mob.portalFrozen && !mob.jump && !mob.charging && mob.id !== this.mountedCamelId);
+    },
+
+    stepBlockedByPlayerMobCollision(x, y) {
+      if (!this.playerParticipatesInMobCollision() || !Array.isArray(this.mobs)) return false;
+      const rP = this.playerCollisionRadius();
+      for (const mob of this.mobs) {
+        if (!this.mobParticipatesInCollision(mob)) continue;
+        const minDist = rP + this.mobCollisionRadius(mob);
+        const curDist = Math.hypot(this.player.x - mob.x, this.player.y - mob.y);
+        const nextDist = Math.hypot(x - mob.x, y - mob.y);
+        if (nextDist < minDist && nextDist < curDist - 1e-4) return true;
+      }
+      return false;
+    },
+
+    stepBlockedByMobCollision(x, y, mob) {
+      if (!this.mobParticipatesInCollision(mob) || !Array.isArray(this.mobs)) return false;
+      const rA = this.mobCollisionRadius(mob);
+      for (const other of this.mobs) {
+        if (other === mob || !this.mobParticipatesInCollision(other)) continue;
+        const minDist = rA + this.mobCollisionRadius(other);
+        const curDist = Math.hypot(mob.x - other.x, mob.y - other.y);
+        const nextDist = Math.hypot(x - other.x, y - other.y);
+        if (nextDist < minDist && nextDist < curDist - 1e-4) return true;
+      }
+      if (this.playerParticipatesInMobCollision()) {
+        const minDist = rA + this.playerCollisionRadius();
+        const curDist = Math.hypot(mob.x - this.player.x, mob.y - this.player.y);
+        const nextDist = Math.hypot(x - this.player.x, y - this.player.y);
+        if (nextDist < minDist && nextDist < curDist - 1e-4) return true;
+      }
+      return false;
+    },
+
+    resolveMobCollisions() {
+      if (!Array.isArray(this.mobs) || !this.mobs.length) return;
+      const active = this.mobs.filter((m) => this.mobParticipatesInCollision(m));
+      const n = active.length;
+      if (!n) return;
+      const pushMob = (mob, dx, dy) => {
+        if (Math.abs(dx) < 1e-5 && Math.abs(dy) < 1e-5) return 0;
+        const tx = mob.x + dx;
+        const ty = mob.y + dy;
+        const can = (px, py) => this.mobCanOccupy(px, py, mob);
+        if (this.creaturePathClear(mob.x, mob.y, tx, ty, can)) {
+          mob.x = tx;
+          mob.y = ty;
+          mob.lastSafeX = tx;
+          mob.lastSafeY = ty;
+          return 1;
+        }
+        if (Math.abs(dx) > 1e-5 && this.creaturePathClear(mob.x, mob.y, tx, mob.y, can)) {
+          mob.x = tx;
+          mob.lastSafeX = tx;
+          mob.lastSafeY = mob.y;
+          return 0.5;
+        }
+        if (Math.abs(dy) > 1e-5 && this.creaturePathClear(mob.x, mob.y, mob.x, ty, can)) {
+          mob.y = ty;
+          mob.lastSafeX = mob.x;
+          mob.lastSafeY = ty;
+          return 0.5;
+        }
+        return 0;
+      };
+      for (let i = 0; i < n; i += 1) {
+        const a = active[i];
+        const rA = this.mobCollisionRadius(a);
+        const aFixed = Boolean((a.tamed && a.staying) || a.bossDormant);
+        for (let j = i + 1; j < n; j += 1) {
+          const b = active[j];
+          const minDist = rA + this.mobCollisionRadius(b);
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist >= minDist) continue;
+          let nx;
+          let ny;
+          if (dist < 1e-4) {
+            const angle = (((a.id * 37 + b.id * 17) % 360) * Math.PI) / 180;
+            nx = Math.cos(angle);
+            ny = Math.sin(angle);
+          } else {
+            nx = dx / dist;
+            ny = dy / dist;
+          }
+          const overlap = minDist - dist;
+          const bFixed = Boolean((b.tamed && b.staying) || b.bossDormant);
+          if (aFixed && !bFixed) {
+            pushMob(b, nx * overlap, ny * overlap);
+          } else if (bFixed && !aFixed) {
+            pushMob(a, -nx * overlap, -ny * overlap);
+          } else {
+            const half = overlap * 0.52;
+            const movedA = pushMob(a, -nx * half, -ny * half);
+            const movedB = pushMob(b, nx * half, ny * half);
+            if (movedA < 0.99 && movedB >= 0.99) {
+              pushMob(b, nx * overlap * (1 - movedA * 0.5), ny * overlap * (1 - movedA * 0.5));
+            } else if (movedB < 0.99 && movedA >= 0.99) {
+              pushMob(a, -nx * overlap * (1 - movedB * 0.5), -ny * overlap * (1 - movedB * 0.5));
+            }
+          }
+        }
+      }
+      if (!this.playerParticipatesInMobCollision()) return;
+      const p = this.player;
+      const rP = this.playerCollisionRadius();
+      const canPushPlayerTo = (tx, ty) => {
+        if (!p.canOccupy(tx, ty)) return false;
+        if (this.isPointAllowedBySealedVault && this.isPointAllowedBySealedVault(tx, ty) === false) return false;
+        const curTileX = Math.floor(p.x / CONFIG.TILE_SIZE);
+        const curTileY = Math.floor(p.y / CONFIG.TILE_SIZE);
+        const nextTileX = Math.floor(tx / CONFIG.TILE_SIZE);
+        const nextTileY = Math.floor(ty / CONFIG.TILE_SIZE);
+        const curTerrain = this.world?.terrainAt?.(curTileX, curTileY);
+        const nextTerrain = this.world?.terrainAt?.(nextTileX, nextTileY);
+        if (curTerrain !== TERRAIN.LAVA && nextTerrain === TERRAIN.LAVA) return false;
+        const curDeep = curTerrain === TERRAIN.OCEAN && (this.world?.waterDepthAt?.(curTileX, curTileY) ?? 2) === 2;
+        const nextDeep = nextTerrain === TERRAIN.OCEAN && (this.world?.waterDepthAt?.(nextTileX, nextTileY) ?? 2) === 2;
+        if (!curDeep && nextDeep && !this.hasWaterSupport?.(nextTileX, nextTileY)) return false;
+        return true;
+      };
+      const pushPlayer = (dx, dy) => {
+        if (Math.abs(dx) < 1e-5 && Math.abs(dy) < 1e-5) return 0;
+        const tx = p.x + dx;
+        const ty = p.y + dy;
+        let moved = 0;
+        if (canPushPlayerTo(tx, ty)) {
+          p.x = tx;
+          p.y = ty;
+          moved = 1;
+        } else if (Math.abs(dx) > 1e-5 && canPushPlayerTo(tx, p.y)) {
+          p.x = tx;
+          moved = 0.5;
+        } else if (Math.abs(dy) > 1e-5 && canPushPlayerTo(p.x, ty)) {
+          p.y = ty;
+          moved = 0.5;
+        }
+        if (moved > 0) {
+          this.lastPlayerSafe = { x: p.x, y: p.y };
+          this.syncMountedCamel?.();
+        }
+        return moved;
+      };
+      for (const mob of active) {
+        const minDist = rP + this.mobCollisionRadius(mob);
+        const dx = mob.x - p.x;
+        const dy = mob.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist >= minDist) continue;
+        let nx;
+        let ny;
+        if (dist < 1e-4) {
+          const angle = (((mob.id * 53 + 17) % 360) * Math.PI) / 180;
+          nx = Math.cos(angle);
+          ny = Math.sin(angle);
+        } else {
+          nx = dx / dist;
+          ny = dy / dist;
+        }
+        const overlap = minDist - dist;
+        const mobFixed = Boolean((mob.tamed && mob.staying) || mob.bossDormant);
+        if (mobFixed) {
+          const movedP = pushPlayer(-nx * overlap, -ny * overlap);
+          if (movedP < 0.99) {
+            pushMob(mob, nx * overlap * (1 - movedP * 0.5), ny * overlap * (1 - movedP * 0.5));
+          }
+        } else {
+          const movedM = pushMob(mob, nx * overlap, ny * overlap);
+          if (movedM < 0.99) {
+            pushPlayer(-nx * overlap * (1 - movedM * 0.5), -ny * overlap * (1 - movedM * 0.5));
+          }
+        }
+      }
+    },
+
+    distanceToNearestOceanTile(tx, ty, maxR = 6) {
+      if (!this.world?.terrainAt) return Infinity;
+      if (this.world.terrainAt(tx, ty) === TERRAIN.OCEAN) return 0;
+      for (let r = 1; r <= maxR; r += 1) {
+        for (let dy = -r; dy <= r; dy += 1) {
+          for (let dx = -r; dx <= r; dx += Math.abs(dy) === r ? 1 : 2 * r) {
+            if (this.world.terrainAt(tx + dx, ty + dy) === TERRAIN.OCEAN) return r;
+          }
+        }
+      }
+      return Infinity;
+    },
+
+    findShoreLandDirection(mob) {
+      const S = CONFIG.TILE_SIZE;
+      const baseTx = Math.floor(mob.x / S);
+      const baseTy = Math.floor(mob.y / S);
+      const isDryShore = (tx, ty) => {
+        const t = this.world?.terrainAt?.(tx, ty);
+        return t != null && t !== TERRAIN.OCEAN && t !== TERRAIN.LAVA && t !== TERRAIN.BEDROCK &&
+          !this.isGroundBlockedForCreature?.(tx, ty) &&
+          this.distanceToNearestOceanTile(tx, ty, 3) <= 3;
+      };
+      for (let r = 1; r <= 12; r += 1) {
+        let best = null;
+        let bestDist = Infinity;
+        for (let dy = -r; dy <= r; dy += 1) {
+          for (let dx = -r; dx <= r; dx += Math.abs(dy) === r ? 1 : 2 * r) {
+            const tx = baseTx + dx;
+            const ty = baseTy + dy;
+            if (!isDryShore(tx, ty)) continue;
+            const d = Math.hypot(dx, dy);
+            if (d < bestDist) {
+              bestDist = d;
+              best = { dx, dy };
+            }
+          }
+        }
+        if (best) return best;
+      }
+      return null;
+    },
+
+    findNearestOceanDirection(mob, maxR = 20) {
+      const S = CONFIG.TILE_SIZE;
+      const baseTx = Math.floor(mob.x / S);
+      const baseTy = Math.floor(mob.y / S);
+      for (let r = 1; r <= maxR; r += 1) {
+        let best = null;
+        let bestDist = Infinity;
+        for (let dy = -r; dy <= r; dy += 1) {
+          for (let dx = -r; dx <= r; dx += Math.abs(dy) === r ? 1 : 2 * r) {
+            if (this.world?.terrainAt?.(baseTx + dx, baseTy + dy) !== TERRAIN.OCEAN) continue;
+            const d = Math.hypot(dx, dy);
+            if (d < bestDist) { bestDist = d; best = { dx, dy }; }
+          }
+        }
+        if (best) return best;
+      }
+      return null;
+    },
+
+    finishPredatorHunt(mob) {
+      if (!mob) return;
+      mob.preyHuntCooldownHours = PREDATOR_HUNT_COOLDOWN_HOURS;
+      mob.preyAttackedIds = [];
+      mob.preyHuntQuota = Math.random() < 0.5 ? 1 : 2;
+    },
+
+    findPreySmallFish(mob) {
+      if (!mob || !this.isMobInView(mob) || (mob.preyHuntCooldownHours || 0) > 0) return null;
+      if (!mob.preyHuntQuota) mob.preyHuntQuota = Math.random() < 0.5 ? 1 : 2;
+      if (!Array.isArray(mob.preyAttackedIds)) mob.preyAttackedIds = [];
+      const attacked = mob.preyAttackedIds;
+      const quotaReached = attacked.length >= mob.preyHuntQuota;
+      const maxSq = (PREDATOR_HUNT_TILES * CONFIG.TILE_SIZE) ** 2;
+      let best = null;
+      let bestAttacked = false;
+      let bestSq = maxSq;
+      for (const other of this.mobs) {
+        if (other === mob || other.dying || other.portalFrozen || other.type !== "small_fish" || other.health <= 0) continue;
+        if (!this.isMobInView(other)) continue;
+        const alreadyAttacked = attacked.includes(other.id);
+        if (quotaReached && !alreadyAttacked) continue;
+        const dSq = (other.x - mob.x) ** 2 + (other.y - mob.y) ** 2;
+        if (dSq >= maxSq) continue;
+        if (alreadyAttacked && !bestAttacked) {
+          best = other;
+          bestAttacked = true;
+          bestSq = dSq;
+        } else if (alreadyAttacked === bestAttacked && dSq < bestSq) {
+          best = other;
+          bestSq = dSq;
+        }
+      }
+      return best;
+    },
+
+    findNearestFishPredator(mob) {
+      const maxSq = (SMALL_FISH_FEAR_TILES * CONFIG.TILE_SIZE) ** 2;
+      let best = null;
+      let bestSq = maxSq;
+      for (const other of this.mobs) {
+        if (other === mob || other.dying || other.portalFrozen || !FISH_PREDATORS.has(other.type) || other.health <= 0) continue;
+        const dSq = (other.x - mob.x) ** 2 + (other.y - mob.y) ** 2;
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          best = other;
+        }
+      }
+      return best;
+    },
+
+    startSwordfishDash(mob, dx, dy) {
+      if (!mob || mob.swordDash || (mob.swordDashCooldown || 0) > 0) return false;
+      const len = Math.hypot(dx, dy) || 1;
+      mob.swordDash = {
+        phase: "windup",
+        elapsed: 0,
+        windup: SWORDFISH_WINDUP_SECONDS,
+        duration: SWORDFISH_DASH_SECONDS,
+        dx: dx / len,
+        dy: dy / len,
+        hitPlayer: false,
+      };
+      mob.dirX = dx / len;
+      mob.dirY = dy / len;
+      mob.swordDashCooldown = SWORDFISH_DASH_COOLDOWN;
+      return true;
+    },
+
+    updateSwordfishDash(mob, dx, dy, now, dt) {
+      const d = mob.swordDash;
+      if (!d) return false;
+      if (d.phase === "windup") {
+        d.elapsed += dt;
+        const len = Math.hypot(dx, dy);
+        if (len > 1e-3 && !this.isDead) {
+          d.dx = dx / len;
+          d.dy = dy / len;
+          mob.dirX = d.dx;
+          mob.dirY = d.dy;
+        }
+        if (d.elapsed >= d.windup) {
+          d.phase = "dash";
+          d.elapsed = 0;
+          this.audio?.cue?.("snakeLeap", mob);
+        }
+        return true;
+      }
+      d.elapsed += dt;
+      const step = SWORDFISH_DASH_SPEED * dt;
+      const subSteps = Math.max(1, Math.ceil(step / 3));
+      const sub = step / subSteps;
+      let moved = false;
+      let blocked = false;
+      for (let i = 0; i < subSteps; i += 1) {
+        const nx = mob.x + d.dx * sub;
+        const ny = mob.y + d.dy * sub;
+        if (this.mobCanOccupy(nx, ny, mob)) {
+          mob.x = nx;
+          mob.y = ny;
+          mob.lastSafeX = nx;
+          mob.lastSafeY = ny;
+          moved = true;
+        } else {
+          blocked = true;
+          break;
+        }
+        if (!d.hitPlayer && !this.isDead && !this.isCreative?.() && !this.player?.portalFrozen) {
+          if (Math.hypot(this.player.x - mob.x, this.player.y - mob.y) <= CONFIG.TILE_SIZE * 0.95) {
+            d.hitPlayer = true;
+            this.damagePlayer(MOB_TYPES.swordfish.damage, mob);
+          }
+        }
+      }
+      if (blocked || !moved || d.elapsed >= d.duration) {
+        mob.swordDash = null;
+        mob.fleeUntil = now + 4500;
+        mob.dirX = -dx || -d.dx;
+        mob.dirY = -dy || -d.dy;
+      }
+      return true;
+    },
+
+    findDeepWaterDirection(mob) {
+      const S = CONFIG.TILE_SIZE;
+      const baseTx = Math.floor(mob.x / S);
+      const baseTy = Math.floor(mob.y / S);
+      const awayX = mob.x - (this.player?.x ?? mob.x);
+      const awayY = mob.y - (this.player?.y ?? mob.y);
+      const awayLen = Math.hypot(awayX, awayY) || 1;
+      const anx = awayX / awayLen;
+      const any = awayY / awayLen;
+      const isDeep = (tx, ty) =>
+        this.world?.terrainAt?.(tx, ty) === TERRAIN.OCEAN &&
+        !this.hasWaterSupport?.(tx, ty) &&
+        (this.world.waterDepthAt?.(tx, ty) ?? 2) === 2;
+      const isOcean = (tx, ty) =>
+        this.world?.terrainAt?.(tx, ty) === TERRAIN.OCEAN &&
+        !this.hasWaterSupport?.(tx, ty);
+      const curDepth = isOcean(baseTx, baseTy) ? (this.world.waterDepthAt?.(baseTx, baseTy) ?? 2) : 0;
+      const depthProbes = [[3, 0], [-3, 0], [0, 3], [0, -3], [6, 0], [-6, 0], [0, 6], [0, -6]];
+      const scoreDeepTile = (tx, ty, dist, dx, dy) => {
+        let deepDepthScore = 0;
+        for (const [ox, oy] of depthProbes) {
+          if (isDeep(tx + ox, ty + oy)) deepDepthScore += 1;
+        }
+        const awayDot = (dx / (dist || 1)) * anx + (dy / (dist || 1)) * any;
+        return curDepth < 2
+          ? deepDepthScore * 4.5 - dist * 1.45 + awayDot * 2.0
+          : deepDepthScore * 5.2 + awayDot * 4.0 - Math.abs(dist - 10) * 0.45;
+      };
+
+      let bestTarget = null;
+      let bestScore = -Infinity;
+      let bestShallow = null;
+      let bestShallowDist = Infinity;
+
+      for (let r = 1; r <= 36; r += r < 12 ? 1 : 2) {
+        for (let dy = -r; dy <= r; dy += 1) {
+          for (let dx = -r; dx <= r; dx += Math.abs(dy) === r ? 1 : 2 * r) {
+            const tx = baseTx + dx;
+            const ty = baseTy + dy;
+            const dist = Math.hypot(dx, dy);
+            if (isDeep(tx, ty)) {
+              if (curDepth === 2 && dist < 2) continue;
+              const score = scoreDeepTile(tx, ty, dist, dx, dy);
+              if (score > bestScore) {
+                bestScore = score;
+                bestTarget = { dx, dy };
+              }
+            } else if (!bestTarget && isOcean(tx, ty) && dist < bestShallowDist) {
+              bestShallowDist = dist;
+              bestShallow = { dx, dy };
+            }
+          }
+        }
+      }
+
+      const chosen = bestTarget || bestShallow;
+      let ux = anx;
+      let uy = any;
+      if (chosen) {
+        const len = Math.hypot(chosen.dx, chosen.dy) || 1;
+        ux = chosen.dx / len;
+        uy = chosen.dy / len;
+      }
+      const offsets = [0, 0.55, -0.55, 1.1, -1.1, 1.57, -1.57];
+      for (const offset of offsets) {
+        const cos = Math.cos(offset);
+        const sin = Math.sin(offset);
+        const cx = ux * cos - uy * sin;
+        const cy = ux * sin + uy * cos;
+        const nx = mob.x + cx * 10;
+        const ny = mob.y + cy * 10;
+        if (this.mobCanOccupy(nx, ny, mob) && !this.stepBlockedByMobCollision?.(nx, ny, mob)) {
+          return { dx: cx, dy: cy };
+        }
+      }
+      return { dx: ux, dy: uy };
+    },
+
+    tryRattlesnakeLeap(mob) {
+      const dx = this.player.x - mob.x;
+      const dy = this.player.y - mob.y;
+      const distance = Math.hypot(dx, dy);
+      if (mob.jump || (mob.rattleLeapCooldown || 0) > 0 || distance < 1e-3 || distance > CONFIG.TILE_SIZE * 3.1) return false;
+      const dirX = dx / distance;
+      const dirY = dy / distance;
+      const candidates = [0.55, 0.9];
+      for (const offset of candidates) {
+        const travel = Math.max(0, distance - CONFIG.TILE_SIZE * offset);
+        const tx = mob.x + dirX * travel;
+        const ty = mob.y + dirY * travel;
+        if (!this.creaturePathClear(mob.x, mob.y, tx, ty, (px, py) => this.mobCanOccupy(px, py, mob))) continue;
+        mob.jump = {
+          startX: mob.x,
+          startY: mob.y,
+          x: tx,
+          y: ty,
+          elapsed: 0,
+          duration: 0.26,
+          onLandDamage: MOB_TYPES.rattlesnake.damage,
+        };
+        mob.rattleLeapCooldown = 2.4;
+        this.audio?.cue?.("snakeLeap", mob);
+        return true;
+      }
+      return false;
+    },
+
     // Move a mob toward (dx,dy), sliding along an obstacle axis if the full
     // diagonal is blocked. Always routes through the collision system.
-    moveMob(mob, dx, dy, dt) {
+    moveMob(mob, dx, dy, dt, options = null) {
       dt *= this.weatherSpeed(mob);
+      dt *= this.seagrassSpeedFactor?.(mob.x, mob.y) ?? 1;
+      if (mob.slowUntil > performance.now()) dt *= mob.slowFactor || 0.5;
+      if (this.isSandstormAt?.(mob.x, mob.y)) dt *= 0.7;
       if (mob.portalFrozen || (mob.beached && !this.isHardcore?.())) return false;
+      const avoidCactus = Boolean(options?.avoidCactus || !mob.aggro);
+      const canStep = (x, y) => this.mobCanOccupy(x, y, mob) &&
+        !this.stepBlockedByCactusAvoidance(x, y, mob, avoidCactus) &&
+        !this.stepBlockedByMobCollision(x, y, mob);
       const length = Math.hypot(dx, dy) || 1;
       const stepX = (dx / length) * mob.speed * dt;
       const stepY = (dy / length) * mob.speed * dt;
       const nextX = mob.x + stepX;
       const nextY = mob.y + stepY;
 
-      if (this.creaturePathClear(mob.x, mob.y, nextX, nextY, (x, y) => this.mobCanOccupy(x, y, mob))) {
+      if (this.creaturePathClear(mob.x, mob.y, nextX, nextY, canStep)) {
         mob.x = nextX;
         mob.y = nextY;
         mob.lastSafeX = nextX;
@@ -522,13 +1505,13 @@
       }
 
       // Slide around obstacles instead of freezing against them.
-      if (Math.abs(stepX) > 1e-6 && this.creaturePathClear(mob.x, mob.y, nextX, mob.y, (x, y) => this.mobCanOccupy(x, y, mob))) {
+      if (Math.abs(stepX) > 1e-6 && this.creaturePathClear(mob.x, mob.y, nextX, mob.y, canStep)) {
         mob.x = nextX;
         mob.lastSafeX = nextX;
         mob.lastSafeY = mob.y;
         return true;
       }
-      if (Math.abs(stepY) > 1e-6 && this.creaturePathClear(mob.x, mob.y, mob.x, nextY, (x, y) => this.mobCanOccupy(x, y, mob))) {
+      if (Math.abs(stepY) > 1e-6 && this.creaturePathClear(mob.x, mob.y, mob.x, nextY, canStep)) {
         mob.y = nextY;
         mob.lastSafeX = mob.x;
         mob.lastSafeY = nextY;
@@ -574,6 +1557,11 @@
       if (t >= 1) {
         mob.jump = null;
         this.audio?.cue?.("land", mob);
+        if (jump.onLandDamage > 0 && !this.isDead && !this.isCreative?.() &&
+            Math.hypot(this.player.x - mob.x, this.player.y - mob.y) <= CONFIG.TILE_SIZE * 1.65) {
+          this.damagePlayer(jump.onLandDamage, mob);
+          mob.attackAt = performance.now() + 1100;
+        }
       }
     },
 
@@ -599,6 +1587,12 @@
       if (mob.deepWaterEscape && this.mobCanOccupy(mob.x, mob.y, { ...mob, deepWaterEscape: false })) mob.deepWaterEscape = false;
       if (mob.portalLandEscape && this.mobCanOccupy(mob.x, mob.y, { ...mob, portalLandEscape: false })) mob.portalLandEscape = false;
       if (mob.aquatic) {
+        if (mob.amphibious || mob.type === "turtle" || mob.type === "crab") {
+          mob.beached = false;
+          mob.oxygen = CONFIG.OXYGEN_MAX;
+          mob.inDeepWater = water && (this.world.waterDepthAt?.(tx, ty) ?? 2) === 2 && !this.hasWaterSupport(tx, ty);
+          return;
+        }
         mob.beached = !water;
         if (mob.beached) {
           if (!this.isHardcore?.()) {
@@ -622,6 +1616,7 @@
     },
 
     endermanHovered(mob, point) {
+      if (this.isDisguisedFromMob(mob, Math.hypot(mob.x - (this.player?.x ?? 0), mob.y - (this.player?.y ?? 0)))) return false;
       return !this.isCreative() && this.endermanHitTest(mob, point);
     },
 
@@ -638,7 +1633,7 @@
           const b = this.renderer.fixtureBounds(object);
           return point.x >= b.left && point.x < b.right && point.y >= b.top && point.y < b.bottom;
         })) return false;
-        if (objects.some(object => object.type === "roof" &&
+        if (objects.some(object => Wilds.Buildings.isRoof(object) &&
           !this.renderer.transparentRoofTiles?.has(`${object.tx},${object.ty}`) && (() => {
             const b = this.renderer.fixtureBounds(object);
             return point.x >= b.left && point.x < b.right && point.y >= b.top && point.y < b.bottom;
@@ -702,6 +1697,36 @@
       return false;
     },
 
+    interruptMobSkills(mob) {
+      if (!mob) return false;
+      const interrupted = Boolean(
+        mob.charging ||
+        mob.chargeTrail ||
+        mob.jump ||
+        mob.fireBreath ||
+        mob.culling ||
+        mob.swordDash ||
+        mob.fuseRemaining != null
+      );
+      mob.charging = null;
+      mob.chargeTrail = null;
+      mob.jump = null;
+      mob.fireBreath = null;
+      mob.culling = null;
+      mob.swordDash = null;
+      mob.fuseRemaining = null;
+      return interrupted;
+    },
+
+    applyMobStun(mob, seconds) {
+      if (!mob || mob.dying || mob.portalFrozen || mob.health <= 0) return false;
+      const sec = Math.max(0, Number(seconds) || 0);
+      if (sec <= 0) return false;
+      mob.stunRemaining = Math.max(mob.stunRemaining || 0, sec);
+      this.interruptMobSkills(mob);
+      return true;
+    },
+
     updateMobs(dt, now) {
       const player = this.player;
       const playerX = player.x;
@@ -710,7 +1735,9 @@
 
       // Cleanup precedes damage/death animation so distant units cannot linger.
       for (let i = this.mobs.length - 1; i >= 0; i--) {
-        if (!this.isWithinMobRange(this.mobs[i].x, this.mobs[i].y)) this.mobs.splice(i, 1);
+        const m = this.mobs[i];
+        if (m.tamed || m.vaultId || m.type === "desert_lord") continue;
+        if (!this.isWithinMobRange(m.x, m.y)) this.mobs.splice(i, 1);
       }
       if (daylight) {
         this.applyDaylightDamage(dt);
@@ -720,6 +1747,8 @@
       const gaze = rawGaze && (!this.isWorldTileVisible ||
         this.isWorldTileVisible(Math.floor(rawGaze.x / CONFIG.TILE_SIZE), Math.floor(rawGaze.y / CONFIG.TILE_SIZE)))
         ? rawGaze : null;
+      const surfaceSandstormWeather = !this.world?.depth && (this.weatherAt?.() === "rain" || this.weatherAt?.() === "storm");
+      const activeWind = surfaceSandstormWeather ? this.sandstormWindVector?.() : null;
 
       for (let i = this.mobs.length - 1; i >= 0; i -= 1) {
         const mob = this.mobs[i];
@@ -729,11 +1758,13 @@
           }
           continue;
         }
-        if (!mob.portalFrozen && this.world?.depth && this.world.terrainAt(Math.floor(mob.x / CONFIG.TILE_SIZE), Math.floor(mob.y / CONFIG.TILE_SIZE)) === TERRAIN.LAVA) {
+        if (!mob.portalFrozen && this.world?.terrainAt(Math.floor(mob.x / CONFIG.TILE_SIZE), Math.floor(mob.y / CONFIG.TILE_SIZE)) === TERRAIN.LAVA) {
           this.audio?.cue?.("scorch", mob);
           mob.health = Math.max(0, mob.health - dt * 50);
           if (!mob.health) { this.beginMobDeath(mob, "lava"); continue; }
         }
+        if (mob.id === this.mountedCamelId) continue;
+
         const dx = playerX - mob.x;
         const dy = playerY - mob.y;
         const distance = Math.hypot(dx, dy);
@@ -746,6 +1777,9 @@
             mob.manureHoursRemaining += 12 + Math.random() * 12;
           }
         }
+        if (mob.preyHuntCooldownHours > 0) {
+          mob.preyHuntCooldownHours = Math.max(0, mob.preyHuntCooldownHours - dt * Wilds.TIME_SCALE / 3600);
+        }
         mob.jumpCooldown = Math.max(0, mob.jumpCooldown - dt);
         mob.cullingCooldown = Math.max(0, (mob.cullingCooldown || 0) - dt);
         mob.blinkCooldown = Math.max(0, (mob.blinkCooldown || 0) - dt);
@@ -754,36 +1788,194 @@
         mob.laughCooldown = Math.max(0, (mob.laughCooldown || 0) - dt);
         mob.laughTimer = Math.max(0, (mob.laughTimer || 0) - dt);
         mob.fireBreathCooldown = Math.max(0, (mob.fireBreathCooldown || 0) - dt);
+        mob.rattleHissCooldown = Math.max(0, (mob.rattleHissCooldown || 0) - dt);
+        mob.rattleLeapCooldown = Math.max(0, (mob.rattleLeapCooldown || 0) - dt);
+        mob.swordDashCooldown = Math.max(0, (mob.swordDashCooldown || 0) - dt);
+        if (mob.stunRemaining > 0) {
+          mob.stunRemaining = Math.max(0, mob.stunRemaining - dt);
+          this.interruptMobSkills(mob);
+          this.updateMobOxygen(mob, dt);
+          if (!mob.dying && !mob.portalFrozen && !mob.bossDormant && activeWind && this.isSandstormAt?.(mob.x, mob.y)) {
+            this.applyWindDisplacement?.(mob, activeWind.x * dt, activeWind.y * dt);
+          }
+          continue;
+        }
+
         this.updateMobOxygen(mob, dt);
         if (mob.dying || mob.portalFrozen || (mob.beached && !this.isHardcore?.())) continue;
         const inView = this.isMobInView(mob);
 
-        if (mob.aquatic) {
+        if (mob.type === "desert_lord") {
+          this.updateDesertBoss?.(mob, dx, dy, distance, now, dt);
+          continue;
+        } else if (mob.aggro && mob.cactusDetour &&
+            !(mob.type === "creeper" && mob.fuseRemaining != null) &&
+            !(mob.type === "spider" && mob.jump) &&
+            !(mob.type === "nailong" && mob.fireBreath) &&
+            this.stepCactusDetour(mob, dx, dy, distance, now, dt)) {
+          // Detouring around cactus while chasing player; still apply sandstorm wind below.
+        } else if (!mob.aggro && mob.cactusAvoid && now < mob.cactusAvoid.until) {
+          this.clearHardcoreApproach(mob);
+          this.moveMob(mob, mob.x - mob.cactusAvoid.x, mob.y - mob.cactusAvoid.y, dt, { avoidCactus: true });
+        } else if (mob.aquatic) {
           const hardcore = Boolean(this.isHardcore?.());
-          mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob) && (hardcore || (mob.type === "shark" && mob.provoked));
+          const disguised = this.isDisguisedFromMob(mob, distance);
+          if (mob.type === "pufferfish") {
+            mob.puffed = (!this.isDead && distance <= 3 * CONFIG.TILE_SIZE) || now < (mob.puffedUntil || 0);
+          }
+          if (mob.type === "swordfish" && mob.swordDash) {
+            this.clearHardcoreApproach(mob);
+            this.updateSwordfishDash(mob, dx, dy, now, dt);
+            continue;
+          }
+          if (mob.tamed && mob.type === "manta_ray") {
+            mob.aggro = false;
+            mob.provoked = false;
+            this.clearHardcoreApproach(mob);
+            if (!mob.staying && distance > CONFIG.TILE_SIZE * 2.2) {
+              this.moveMob(mob, dx, dy, dt * 1.15);
+            }
+            continue;
+          }
+          const provokedAggro = (mob.type === "shark" || mob.type === "glow_jellyfish" || mob.type === "anglerfish") && mob.provoked;
+          mob.aggro = !this.isDead && !disguised && inView && this.canMonsterAggro(mob) && (hardcore || provokedAggro);
           if (mob.aggro) {
             this.clearHardcoreApproach(mob);
             if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
             else if (now >= mob.attackAt) {
               mob.attackAt = now + 1000;
               this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 5, mob);
+              if (mob.type === "glow_jellyfish" && !this.isDead && !this.isCreative?.() && !this.player?.hammerInvincible) {
+                this.player.applySlow?.(0.5, 0.5);
+                this.audio?.cue?.("venomHit", this.player);
+                this.showToast?.("被荧光水母蛰伤！移速降低 50%", 1500);
+              }
             }
-          } else if (this.shouldHardcoreApproach(mob, distance)) {
+          } else if (!disguised && this.shouldHardcoreApproach(mob, distance)) {
             this.hardcoreApproachMob(mob, dx, dy, now, dt);
           } else {
             this.clearHardcoreApproach(mob);
-            if (!hardcore && now < mob.fleeUntil) this.moveMob(mob, -dx, -dy, dt);
-            else this.wanderMob(mob, now, dt);
+            if (!hardcore && mob.type === "turtle" && now < mob.shellUntil) {
+              const dir = this.findDeepWaterDirection(mob);
+              mob.dirX = dir.dx;
+              mob.dirY = dir.dy;
+              this.moveMob(mob, dir.dx, dir.dy, dt * 1.35);
+            } else if (!hardcore && mob.type === "crab" && now < mob.crabFleeUntil) {
+              const dir = this.findDeepWaterDirection(mob);
+              mob.dirX = dir.dx;
+              mob.dirY = dir.dy;
+              this.moveMob(mob, dir.dx, dir.dy, dt * 2.3);
+            } else if (!hardcore && mob.type === "small_fish") {
+              const predator = this.findNearestFishPredator(mob);
+              if (predator) {
+                mob.dirX = mob.x - predator.x;
+                mob.dirY = mob.y - predator.y;
+                this.moveMob(mob, mob.dirX, mob.dirY, dt * 1.25);
+              } else if (now < mob.fleeUntil) {
+                this.moveMob(mob, mob.dirX || -dx, mob.dirY || -dy, dt * 1.2);
+              } else {
+                this.wanderPackMob(mob, now, dt);
+              }
+            } else if (!hardcore && now < mob.fleeUntil) {
+              this.moveMob(mob, mob.dirX || -dx, mob.dirY || -dy, dt * (mob.type === "swordfish" ? 1.35 : 1));
+            } else if (FISH_PREDATORS.has(mob.type) && inView && !(mob.preyHuntCooldownHours > 0)) {
+              const prey = this.findPreySmallFish(mob);
+              if (prey) {
+                const pdx = prey.x - mob.x, pdy = prey.y - mob.y;
+                const pdist = Math.hypot(pdx, pdy);
+                if (pdist > CONFIG.TILE_SIZE * 1.05) {
+                  this.moveMob(mob, pdx, pdy, dt * (mob.type === "swordfish" ? 1.05 : 1));
+                } else if (now >= mob.attackAt) {
+                  mob.attackAt = now + PREDATOR_BITE_COOLDOWN_MS;
+                  if (!Array.isArray(mob.preyAttackedIds)) mob.preyAttackedIds = [];
+                  if (!mob.preyAttackedIds.includes(prey.id)) mob.preyAttackedIds.push(prey.id);
+                  this.damageMob(prey, Math.min(18, MOB_TYPES[mob.type]?.damage ?? 15), "predator");
+                  if ((prey.dying || prey.health <= 0) && mob.preyAttackedIds.length >= (mob.preyHuntQuota || 1)) {
+                    this.finishPredatorHunt(mob);
+                  }
+                }
+              } else {
+                if ((mob.preyAttackedIds?.length || 0) >= (mob.preyHuntQuota || 1)) {
+                  this.finishPredatorHunt(mob);
+                }
+                this.wanderMob(mob, now, dt);
+              }
+            } else if (mob.type === "crab") {
+              const tx = Math.floor(mob.x / CONFIG.TILE_SIZE);
+              const ty = Math.floor(mob.y / CONFIG.TILE_SIZE);
+              const onWater = this.world.terrainAt(tx, ty) === TERRAIN.OCEAN;
+              const oceanDist = this.distanceToNearestOceanTile(tx, ty, 6);
+              if (onWater) {
+                const dir = this.findShoreLandDirection(mob);
+                if (dir) {
+                  mob.dirX = dir.dx;
+                  mob.dirY = dir.dy;
+                  this.moveMob(mob, dir.dx, dir.dy, dt);
+                } else {
+                  this.wanderMob(mob, now, dt);
+                }
+              } else if (oceanDist > SHORE_WANDER_MAX_TILES) {
+                const dir = this.findNearestOceanDirection(mob, 24);
+                if (dir) {
+                  mob.dirX = dir.dx;
+                  mob.dirY = dir.dy;
+                  this.moveMob(mob, dir.dx, dir.dy, dt);
+                } else {
+                  this.wanderMob(mob, now, dt);
+                }
+              } else {
+                this.wanderMob(mob, now, dt);
+              }
+            } else if (mob.type === "turtle") {
+              const tx = Math.floor(mob.x / CONFIG.TILE_SIZE);
+              const ty = Math.floor(mob.y / CONFIG.TILE_SIZE);
+              if (this.world.terrainAt(tx, ty) !== TERRAIN.OCEAN && this.distanceToNearestOceanTile(tx, ty, 8) > 6) {
+                const dir = this.findNearestOceanDirection(mob, 24);
+                if (dir) {
+                  mob.dirX = dir.dx;
+                  mob.dirY = dir.dy;
+                  this.moveMob(mob, dir.dx, dir.dy, dt);
+                } else {
+                  this.wanderMob(mob, now, dt);
+                }
+              } else {
+                this.wanderMob(mob, now, dt);
+              }
+            } else {
+              this.wanderMob(mob, now, dt);
+            }
           }
         } else if (mob.monster) {
           if (mob.type === "enderman" && !mob.provoked && this.endermanHovered(mob, gaze)) mob.provoked = true;
-          mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob) && (mob.type !== "enderman" || mob.provoked);
+          const disguised = this.isDisguisedFromMob(mob, distance);
+          mob.aggro = !this.isDead && !disguised && inView && this.canMonsterAggro(mob) && (mob.type !== "enderman" || mob.provoked);
 
-          if (mob.type === "spider" && mob.jump) {
+          if (mob.type === "creeper") {
+            if (mob.fuseRemaining != null) {
+              mob.fuseRemaining = Math.max(0, mob.fuseRemaining - dt);
+              if (mob.fuseRemaining <= 0) {
+                this.detonateCreeper?.(mob);
+                continue;
+              }
+            } else if (mob.aggro) {
+              this.clearHardcoreApproach(mob);
+              if (distance <= CONFIG.TILE_SIZE * 1.15) {
+                mob.fuseRemaining = Wilds._desert?.CREEPER_FUSE_SECONDS ?? 0.55;
+                this.audio?.cue?.("creeperFuse", mob);
+              } else {
+                this.moveMob(mob, dx, dy, dt);
+              }
+            } else if (this.shouldHardcoreApproach(mob, distance)) {
+              this.hardcoreApproachMob(mob, dx, dy, now, dt);
+            } else if (this.shouldSurvivalMonsterApproach(mob, distance, inView)) {
+              this.hardcoreApproachMob(mob, dx, dy, now, dt, 0.45);
+            } else {
+              this.clearHardcoreApproach(mob);
+              this.wanderMob(mob, now, dt);
+            }
+          } else if (mob.type === "spider" && mob.jump) {
             this.updateSpiderJump(mob, dt);
-            continue;
-          }
-          if (mob.aggro) {
+          } else if (mob.aggro) {
             this.clearHardcoreApproach(mob);
             const tileDistance = distance / CONFIG.TILE_SIZE;
             if (mob.type === "nailong") {
@@ -794,16 +1986,15 @@
               }
               if (mob.fireBreath) {
                 this.updateNailongFireBreath(mob, dt);
-                continue;
-              }
-              if (mob.fireBreathCooldown <= 0 && distance <= NAILONG_FIRE_TRIGGER_TILES * CONFIG.TILE_SIZE) {
+              } else if (mob.fireBreathCooldown <= 0 && distance <= NAILONG_FIRE_TRIGGER_TILES * CONFIG.TILE_SIZE) {
                 this.startNailongFireBreath(mob, dx, dy);
                 this.updateNailongFireBreath(mob, dt);
-                continue;
               }
             }
-            if (mob.type === "enderman" && this.tryEndermanBlink(mob, now)) {
-              continue;
+            if (mob.type === "nailong" && mob.fireBreath) {
+              // Skip overlapping movement while channel-breathing fire.
+            } else if (mob.type === "enderman" && this.tryEndermanBlink(mob, now)) {
+              // Blinked.
             } else if (mob.type === "spider" && this.trySpiderJump(mob)) {
               this.updateSpiderJump(mob, dt);
             } else if (mob.type === "dark_lucian") {
@@ -822,7 +2013,7 @@
             } else if (MOB_TYPES[mob.type]?.attack === "ranged") {
               if (tileDistance > 5.5) {
                 this.moveMob(mob, dx, dy, dt);
-              } else if (tileDistance > 1.4 && now >= mob.attackAt) {
+              } else if (tileDistance > 0.35 && now >= mob.attackAt) {
                 mob.attackAt = now + 1600;
                 this.audio?.cue?.("bow", mob);
                 this.spawnProjectile("enemy_arrow", "monster", mob.x, mob.y, playerX, playerY, MOB_TYPES[mob.type]?.damage || 25, 220, 7 * CONFIG.TILE_SIZE, mob.id);
@@ -836,13 +2027,151 @@
               this.moveMob(mob, dx, dy, dt);
             } else if (this.shouldHardcoreApproach(mob, distance)) {
               this.hardcoreApproachMob(mob, dx, dy, now, dt);
+            } else if (this.shouldSurvivalMonsterApproach(mob, distance, inView)) {
+              this.hardcoreApproachMob(mob, dx, dy, now, dt, 0.45);
             } else {
               this.clearHardcoreApproach(mob);
               if (mob.type !== "dark_lucian") this.wanderMob(mob, now, dt);
             }
           }
+        } else if (mob.type === "rattlesnake") {
+          const hardcore = Boolean(this.isHardcore?.());
+          const disguised = this.isDisguisedFromMob(mob, distance);
+          if (mob.jump) {
+            this.updateSpiderJump(mob, dt);
+          } else if (!this.isDead && !this.isCreative?.() && !disguised && this.canMonsterAggro(mob)) {
+            if (mob.provoked || (hardcore && inView)) {
+              this.clearHardcoreApproach(mob);
+              mob.aggro = true;
+              mob.rattleWarning = true;
+              if (distance <= CONFIG.TILE_SIZE * 3 && this.tryRattlesnakeLeap(mob)) {
+                this.updateSpiderJump(mob, dt);
+              } else if (distance > CONFIG.TILE_SIZE * 1.2) {
+                this.moveMob(mob, dx, dy, dt * 1.15);
+              } else if (now >= mob.attackAt) {
+                mob.attackAt = now + 1100;
+                this.damagePlayer(MOB_TYPES.rattlesnake.damage, mob);
+              }
+            } else if (distance <= CONFIG.TILE_SIZE * 3) {
+              this.clearHardcoreApproach(mob);
+              mob.aggro = true;
+              mob.rattleWarning = true;
+              if (this.tryRattlesnakeLeap(mob)) {
+                this.updateSpiderJump(mob, dt);
+              } else if (distance > CONFIG.TILE_SIZE * 1.2) {
+                this.moveMob(mob, dx, dy, dt * 1.2);
+              } else if (now >= mob.attackAt) {
+                mob.attackAt = now + 1100;
+                this.damagePlayer(MOB_TYPES.rattlesnake.damage, mob);
+              }
+            } else if (distance <= CONFIG.TILE_SIZE * 7) {
+              this.clearHardcoreApproach(mob);
+              mob.aggro = false;
+              mob.rattleWarning = true;
+              mob.moving = false;
+              mob.dirX = dx;
+              mob.dirY = dy;
+              if ((mob.rattleHissCooldown || 0) <= 0) {
+                mob.rattleHissCooldown = 1.6;
+                this.audio?.cue?.("snakeHiss", mob);
+              }
+            } else {
+              mob.aggro = false;
+              mob.rattleWarning = false;
+              if (hardcore && this.shouldHardcoreApproach(mob, distance)) {
+                this.hardcoreApproachMob(mob, dx, dy, now, dt);
+              } else {
+                this.clearHardcoreApproach(mob);
+                this.wanderMob(mob, now, dt);
+              }
+            }
+          } else {
+            mob.aggro = false;
+            mob.rattleWarning = false;
+            if (hardcore && !disguised && this.shouldHardcoreApproach(mob, distance)) {
+              this.hardcoreApproachMob(mob, dx, dy, now, dt);
+            } else {
+              this.clearHardcoreApproach(mob);
+              this.wanderMob(mob, now, dt);
+            }
+          }
+        } else if (mob.type === "scorpion") {
+          const hardcore = Boolean(this.isHardcore?.());
+          const disguised = this.isDisguisedFromMob(mob, distance);
+          mob.aggro = !this.isDead && !this.isCreative?.() && !disguised && inView && this.canMonsterAggro(mob) && (mob.provoked || hardcore);
+          if (mob.aggro) {
+            this.clearHardcoreApproach(mob);
+            if (distance > CONFIG.TILE_SIZE * 5) {
+              this.moveMob(mob, dx, dy, dt);
+            } else if (now >= mob.attackAt) {
+              mob.attackAt = now + 1500;
+              this.audio?.cue?.("venomShot", mob);
+              this.spawnProjectile("venom_sting", "monster", mob.x, mob.y, playerX, playerY,
+                MOB_TYPES.scorpion?.damage ?? 12, 230, 5.2 * CONFIG.TILE_SIZE, mob.id);
+            }
+          } else if (hardcore && !disguised && this.shouldHardcoreApproach(mob, distance)) {
+            this.hardcoreApproachMob(mob, dx, dy, now, dt);
+          } else {
+            this.clearHardcoreApproach(mob);
+            this.wanderMob(mob, now, dt);
+          }
+        } else if (mob.tamed && mob.type === "wolf") {
+          mob.aggro = false;
+          mob.provoked = false;
+          this.clearHardcoreApproach(mob);
+          const target = this.findDogCombatTarget(mob, now);
+          if (target) {
+            const tdx = target.x - mob.x, tdy = target.y - mob.y;
+            const tdist = Math.hypot(tdx, tdy);
+            if (tdist > CONFIG.TILE_SIZE * 1.15) {
+              this.moveMob(mob, tdx, tdy, dt * 1.25);
+            } else if (now >= mob.attackAt) {
+              mob.attackAt = now + DOG_ATTACK_COOLDOWN_MS;
+              this.damageMob(target, DOG_ATTACK_DAMAGE, "dog");
+            }
+          } else if (!mob.staying && distance > CONFIG.TILE_SIZE * 2.2) {
+            this.moveMob(mob, dx, dy, dt * 1.2);
+          }
+        } else if (mob.tamed && mob.type === "cow") {
+          mob.aggro = false;
+          mob.provoked = false;
+          this.clearHardcoreApproach(mob);
+        } else if (mob.tamed) {
+          mob.aggro = false;
+          mob.provoked = false;
+          this.clearHardcoreApproach(mob);
+          if (!mob.staying && distance > CONFIG.TILE_SIZE * 2.2) {
+            this.moveMob(mob, dx, dy, dt * 1.15);
+          }
+        } else if (mob.type === "wolf" || mob.type === "hyena") {
+          this.clearHardcoreApproach(mob);
+          mob.aggro = !this.isDead && !this.isCreative?.() && Boolean(mob.provoked) && this.canMonsterAggro(mob);
+          if (mob.aggro) {
+            if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
+            else if (now >= mob.attackAt) {
+              mob.attackAt = now + 1000;
+              this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 20, mob);
+            }
+          } else if (mob.type === "wolf" && inView) {
+            const prey = this.findVisibleSheepForWolf(mob);
+            if (prey) {
+              const sdx = prey.x - mob.x, sdy = prey.y - mob.y;
+              const sdist = Math.hypot(sdx, sdy);
+              if (sdist > CONFIG.TILE_SIZE * 1.15) {
+                this.moveMob(mob, sdx, sdy, dt);
+              } else if (now >= mob.attackAt) {
+                mob.attackAt = now + WOLF_SHEEP_COOLDOWN_MS;
+                this.damageMob(prey, MOB_TYPES.wolf.damage, "wolf");
+              }
+            } else {
+              this.wanderPackMob(mob, now, dt);
+            }
+          } else {
+            this.wanderPackMob(mob, now, dt);
+          }
         } else if (this.isHardcore?.()) {
-          mob.aggro = !this.isDead && inView && this.canMonsterAggro(mob);
+          const disguised = this.isDisguisedFromMob(mob, distance);
+          mob.aggro = !this.isDead && !disguised && inView && this.canMonsterAggro(mob);
           if (mob.aggro) {
             this.clearHardcoreApproach(mob);
             if (distance > CONFIG.TILE_SIZE * 1.15) this.moveMob(mob, dx, dy, dt);
@@ -850,7 +2179,7 @@
               mob.attackAt = now + 1000;
               this.damagePlayer(MOB_TYPES[mob.type]?.damage ?? 5, mob);
             }
-          } else if (this.shouldHardcoreApproach(mob, distance)) {
+          } else if (!disguised && this.shouldHardcoreApproach(mob, distance)) {
             this.hardcoreApproachMob(mob, dx, dy, now, dt);
           } else {
             this.clearHardcoreApproach(mob);
@@ -864,8 +2193,13 @@
             this.wanderMob(mob, now, dt);
           }
         }
+
+        if (!mob.dying && !mob.portalFrozen && activeWind && this.isSandstormAt?.(mob.x, mob.y)) {
+          this.applyWindDisplacement?.(mob, activeWind.x * dt, activeWind.y * dt);
+        }
       }
 
+      this.resolveMobCollisions();
       this.updateSpawner(dt);
     },
 
@@ -937,10 +2271,33 @@
     },
 
     shouldHardcoreApproach(mob, distance) {
-      return Boolean(this.isHardcore?.() && !this.isDead && distance > CONFIG.TILE_SIZE * 1.15);
+      return Boolean(
+        this.isHardcore?.() &&
+        !this.isDead &&
+        !this.isDisguisedFromMob(mob, distance) &&
+        mob?.type !== "wolf" &&
+        mob?.type !== "hyena" &&
+        !mob?.tamed &&
+        this.canMonsterAggro(mob) &&
+        distance > CONFIG.TILE_SIZE * 1.15
+      );
     },
 
-    hardcoreApproachMob(mob, dx, dy, now, dt) {
+    shouldSurvivalMonsterApproach(mob, distance, inView = this.isMobInView(mob)) {
+      return Boolean(
+        !this.isHardcore?.() &&
+        !this.isCreative?.() &&
+        !this.isDead &&
+        !this.isDisguisedFromMob(mob, distance) &&
+        mob?.monster &&
+        !inView &&
+        this.canMonsterAggro(mob) &&
+        distance > CONFIG.TILE_SIZE * 1.15 &&
+        distance <= CONFIG.MONSTER_APPROACH_RADIUS * CONFIG.TILE_SIZE
+      );
+    },
+
+    hardcoreApproachMob(mob, dx, dy, now, dt, speedScale = 1) {
       const distance = Math.hypot(dx, dy) || 1;
       const baseAngle = Math.atan2(dy, dx);
       const detouring = (mob.approachDetourUntil || 0) > now;
@@ -954,8 +2311,9 @@
       }
       const prevX = mob.x;
       const prevY = mob.y;
-      const moved = this.moveMob(mob, mob.dirX, mob.dirY, dt);
-      const expectedStep = mob.speed * dt * this.weatherSpeed(mob);
+      const stepDt = dt * speedScale;
+      const moved = this.moveMob(mob, mob.dirX, mob.dirY, stepDt);
+      const expectedStep = mob.speed * stepDt * this.weatherSpeed(mob);
       const forwardProgress = ((mob.x - prevX) * dx + (mob.y - prevY) * dy) / distance;
       const stalledTowardPlayer = !detouring && expectedStep > 1e-6 && forwardProgress < expectedStep * 0.25;
       if (!moved || stalledTowardPlayer) {
@@ -982,6 +2340,79 @@
       if (Math.abs(mob.dirX) + Math.abs(mob.dirY) > 0.05) {
         this.moveMob(mob, mob.dirX, mob.dirY, dt);
       }
+    },
+
+    wanderPackMob(mob, now, dt) {
+      if (!mob.packId) {
+        this.wanderMob(mob, now, dt);
+        return;
+      }
+      let sumX = 0, sumY = 0, count = 0;
+      let leader = null;
+      for (const other of this.mobs) {
+        if (other.dying || other.tamed || other.type !== mob.type || other.packId !== mob.packId) continue;
+        sumX += other.x;
+        sumY += other.y;
+        count += 1;
+        if (!leader || other.id < leader.id) leader = other;
+      }
+      if (count > 1) {
+        const cx = sumX / count, cy = sumY / count;
+        const dist = Math.hypot(cx - mob.x, cy - mob.y);
+        if (dist > PACK_COHESION_TILES * CONFIG.TILE_SIZE) {
+          mob.dirX = cx - mob.x;
+          mob.dirY = cy - mob.y;
+          this.moveMob(mob, mob.dirX, mob.dirY, dt);
+          return;
+        }
+        if (leader && leader !== mob && Math.abs(leader.dirX) + Math.abs(leader.dirY) > 0.05) {
+          if (now >= mob.nextDecisionAt) {
+            mob.nextDecisionAt = now + 700 + Math.random() * 900;
+            mob.dirX = leader.dirX * 0.8 + (Math.random() - 0.5) * 0.4;
+            mob.dirY = leader.dirY * 0.8 + (Math.random() - 0.5) * 0.4;
+          }
+          this.moveMob(mob, mob.dirX, mob.dirY, dt);
+          return;
+        }
+      }
+      this.wanderMob(mob, now, dt);
+    },
+
+    findVisibleSheepForWolf(wolf) {
+      let best = null, bestDist = Infinity;
+      for (const mob of this.mobs) {
+        if (mob.dying || mob.tamed || mob.type !== "sheep" || mob.health <= 0) continue;
+        if (!this.isMobInView(mob)) continue;
+        const dist = Math.hypot(mob.x - wolf.x, mob.y - wolf.y);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = mob;
+        }
+      }
+      return best;
+    },
+
+    findDogCombatTarget(dog, now) {
+      const aliveValid = m => m && m !== dog && !m.dying && !m.tamed && !m.portalFrozen && !m.bossDormant && m.health > 0 && this.isWithinMobRange(m.x, m.y);
+      if (this.lastPlayerAttacker && now - this.lastPlayerAttacker.at <= 6000) {
+        const attacker = this.mobs.find(m => m.id === this.lastPlayerAttacker.mobId);
+        if (aliveValid(attacker)) return attacker;
+      }
+      let bestAggro = null, bestDist = 14 * CONFIG.TILE_SIZE;
+      for (const mob of this.mobs) {
+        if (!aliveValid(mob) || !mob.aggro) continue;
+        const d = Math.hypot(mob.x - this.player.x, mob.y - this.player.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestAggro = mob;
+        }
+      }
+      if (bestAggro) return bestAggro;
+      if (this.lastPlayerAttackTarget && now - this.lastPlayerAttackTarget.at <= 8000) {
+        const target = this.mobs.find(m => m.id === this.lastPlayerAttackTarget.mobId);
+        if (aliveValid(target)) return target;
+      }
+      return null;
     },
 
     startNailongFireBreath(mob, dx, dy) {
@@ -1086,13 +2517,25 @@
       const definition = MOB_TYPES[mob.type];
       const tx = Math.floor(mob.x / CONFIG.TILE_SIZE);
       const ty = Math.floor(mob.y / CONFIG.TILE_SIZE);
-      if (definition && mob.deathSource !== "sun" && mob.deathSource !== "rain") {
+      if (definition && mob.deathSource !== "sun" && mob.deathSource !== "rain" && mob.deathSource !== "self_explode") {
         const copies = mob.deathSource === "smite" ? 2 : 1;
         for (let copy = 0; copy < copies; copy++) {
           for (const [itemId, count] of definition.drops) {
             this.spawnDrop(itemId, count, tx, ty);
           }
         }
+      }
+      if (mob.saddled && mob.deathSource !== "self_explode") {
+        this.spawnDrop("mount_saddle", 1, tx, ty);
+      }
+      if (mob.plowed && mob.deathSource !== "self_explode") {
+        this.spawnDrop("stone_plow", 1, tx, ty);
+      }
+      if (mob.id === this.mountedCamelId) {
+        this.dismountCamel?.(true);
+      }
+      if (mob.type === "desert_lord") {
+        this.onDesertVaultBossDefeated?.(mob);
       }
       const index = this.mobs.indexOf(mob);
       if (index >= 0) this.mobs.splice(index, 1);
@@ -1104,27 +2547,108 @@
 
     damageMob(mob, amount, source = "player") {
       if (!mob || mob.dying || mob.portalFrozen) return;
-      mob.health = Math.max(0, mob.health - amount * this.mobDamageMultiplier(mob));
-      mob.hitFlashUntil = performance.now() + 160;
+      const now = performance.now();
+      let effective = amount * this.mobDamageMultiplier(mob);
+      if (mob.type === "turtle" && mob.shellUntil > now) {
+        effective *= 0.5;
+        this.audio?.cue?.("deflect", mob);
+      }
+      const capped = this.clampBossDamage ? this.clampBossDamage(mob, effective) : effective;
+      if (capped <= 0) {
+        mob.hitFlashUntil = now + 80;
+        return;
+      }
+      mob.health = Math.max(0, mob.health - capped);
+      mob.hitFlashUntil = now + 160;
       if (this.audio) {
         if (mob.monster) this.audio.playMonsterHurt(mob);
         else this.audio.playAnimalHurt(mob);
       }
-      if (this.isCreative()) { mob.provoked = false; mob.aggro = false; mob.fleeUntil = 0; }
-      else if (mob.type === "shark") { mob.provoked = true; mob.aggro = this.canMonsterAggro(mob); }
-      else if (mob.type === "enderman") {
-        // Friendly fire can hurt this mob, but only the player provokes it.
-        if (source === "player" || source === "smite") this.provokeEnderman(mob);
-      } else if (mob.monster || this.isHardcore?.()) {
+      const fromPlayer = source === "player" || source === "smite";
+      if (fromPlayer && !mob.tamed && !this.isCreative()) {
+        this.lastPlayerAttackTarget = { mobId: mob.id, at: now };
+      }
+      if (mob.type === "turtle" && mob.health > 0) {
+        mob.shellUntil = now + 8000;
+        mob.fleeUntil = now + 8000;
+        if (!this.isHardcore?.()) mob.aggro = false;
+        this.audio?.cue?.("shellRetract", mob);
+        return;
+      }
+      if (mob.type === "crab" && mob.health > 0) {
+        mob.crabFleeUntil = now + 8000;
+        mob.fleeUntil = now + 8000;
+        if (!this.isHardcore?.()) mob.aggro = false;
+        this.audio?.cue?.("flee", mob);
+        return;
+      }
+      if (mob.type === "pufferfish" && mob.health > 0) {
+        mob.puffed = true;
+        mob.puffedUntil = now + 4000;
+      }
+      if (source === "cactus" || source === "acupressure_mat") {
+        if (mob.health <= 0) this.beginMobDeath(mob, source);
+        return;
+      }
+      if (this.isCreative()) {
+        mob.provoked = false; mob.aggro = false; mob.fleeUntil = 0;
+      } else if (source === "wolf") {
+        if (mob.type === "sheep" && !mob.tamed) {
+          mob.fleeUntil = now + 1800;
+        }
+      } else if (source === "predator") {
+        if (mob.type === "small_fish") {
+          const fleeUntil = now + 3200;
+          for (const ally of this.mobs) {
+            if (ally.dying || ally.type !== "small_fish") continue;
+            if (ally === mob || (mob.packId && ally.packId === mob.packId)) {
+              ally.fleeUntil = fleeUntil;
+            }
+          }
+        }
+      } else if (mob.type === "swordfish" && fromPlayer && mob.health > 0) {
+        this.startSwordfishDash(mob, this.player.x - mob.x, this.player.y - mob.y);
+      } else if (mob.type === "shark" || mob.type === "glow_jellyfish" || mob.type === "anglerfish" || mob.type === "scorpion" || mob.type === "rattlesnake") {
+        if (FISH_PREDATORS.has(mob.type) && !mob.provoked) mob.attackAt = 0;
         mob.provoked = true;
         mob.aggro = this.canMonsterAggro(mob);
-      } else {
+      } else if (mob.type === "small_fish" && !mob.tamed) {
+        const dx = mob.x - this.player.x;
+        const dy = mob.y - this.player.y;
+        const fleeUntil = now + 3200;
+        if (mob.health > 0 && !(mob.fleeUntil > now)) this.audio?.cue?.("flee", mob);
+        for (const ally of this.mobs) {
+          if (ally.dying || ally.type !== "small_fish") continue;
+          if (ally === mob || (mob.packId && ally.packId === mob.packId)) {
+            ally.dirX = ally === mob ? dx : ally.x - this.player.x;
+            ally.dirY = ally === mob ? dy : ally.y - this.player.y;
+            ally.fleeUntil = fleeUntil;
+          }
+        }
+      } else if (MOB_TYPES[mob.type]?.packAggro && !mob.tamed) {
+        if (fromPlayer) {
+          const packId = mob.packId;
+          for (const ally of this.mobs) {
+            if (ally.dying || ally.tamed || ally.type !== mob.type) continue;
+            if (ally === mob || (packId && ally.packId === packId)) {
+              ally.provoked = true;
+              ally.aggro = this.canMonsterAggro(ally);
+            }
+          }
+        }
+      } else if (mob.type === "enderman") {
+        // Friendly fire can hurt this mob, but only the player provokes it.
+        if (fromPlayer) this.provokeEnderman(mob);
+      } else if (mob.monster || (this.isHardcore?.() && !mob.tamed)) {
+        mob.provoked = true;
+        mob.aggro = this.canMonsterAggro(mob);
+      } else if (!mob.tamed) {
         const dx = mob.x - this.player.x;
         const dy = mob.y - this.player.y;
         mob.dirX = dx;
         mob.dirY = dy;
-        if (mob.health > 0 && !(mob.fleeUntil > performance.now())) this.audio?.cue?.("flee", mob);
-        mob.fleeUntil = performance.now() + 2600;
+        if (mob.health > 0 && !(mob.fleeUntil > now)) this.audio?.cue?.("flee", mob);
+        mob.fleeUntil = now + 2600;
       }
       if (mob.health <= 0) {
         this.beginMobDeath(mob, source);
@@ -1134,7 +2658,30 @@
     damagePlayer(amount, attacker = null) {
       if (this.isDead || this.player.portalFrozen) return;
       const interrupted = this.summoner?.finishTeleport(false);
-      if (this.isCreative() || this.player.summonerShielded) return;
+      if (this.isCreative() || this.player.summonerShielded || this.player.hammerInvincible || this.hammerCharge) return;
+      const now = performance.now();
+      const attackerId = attacker?.id ?? attacker?.mobId ?? null;
+      if (attackerId != null) {
+        this.lastPlayerAttacker = { mobId: attackerId, at: now };
+      }
+      const mount = this.getMountedMob?.() || this.getMountedCamel?.();
+      if (mount && amount > 0 && mount.health > 0) {
+        const mountName = MOB_TYPES[mount.type]?.name || "坐骑";
+        const absorbed = Math.min(mount.health, amount);
+        mount.health = Math.max(0, mount.health - absorbed);
+        mount.hitFlashUntil = now + 160;
+        this.audio?.playAnimalHurt?.(mount);
+        const overflow = amount - absorbed;
+        if (mount.health <= 0) {
+          this.dismountCamel?.(true);
+          this.beginMobDeath(mount, "monster");
+          this.showToast("坐骑" + mountName + "已阵亡！", 2000);
+        } else {
+          this.showToast(mountName + "承受了 " + Math.round(absorbed) + " 点伤害", 1100);
+        }
+        amount = overflow;
+        if (amount <= 0) return;
+      }
       const shield = this.passiveSlot("shield");
       if (shield && amount > 0 && this.player.health > 0) {
         amount *= 0.5;
@@ -1142,7 +2689,7 @@
         this.wearAccessory(shield, 1);
       }
       this.player.takeDamage(amount, {
-        type: attacker ? "monster" : "unknown",
+        type: attacker ? (attacker.type === "acupressure_mat" ? "acupressure_mat" : "monster") : "unknown",
         name: attacker?.name,
         monsterType: attacker?.type,
         skill: attacker?.skill,
@@ -1259,17 +2806,31 @@
       const fromPlayer = projectile.owner === "player";
       for (const mob of this.mobs) {
         if (mob.dying || mob.health <= 0 || mob.portalFrozen || (!fromPlayer && mob.id === projectile.sourceMobId)) continue;
+        if (fromPlayer && mob.id === this.mountedCamelId) continue;
         if (mob.x < left || mob.x > right || mob.y < top || mob.y > bottom) continue;
         if (this.segmentHitsCircle(x, y, dx, dy, lengthSquared, mob.x, mob.y, 11)) {
+          if (projectile.type === "venom_bolt") {
+            mob.slowFactor = 0.5;
+            mob.slowUntil = performance.now() + 6000;
+            this.audio?.cue?.("venomHit", mob);
+            this.spawnDesertVfx?.("venom_splash", nextX, nextY);
+          }
           this.damageMob(mob, damage, fromPlayer ? "player" : "monster");
           return false;
         }
       }
       const player = this.player;
-      if (!fromPlayer && !this.isCreative() && !this.isDead && !player.portalFrozen && player.health > 0 &&
+      if (!fromPlayer && !this.isCreative() && !this.isDead && !player.portalFrozen && !this.hammerCharge && !player.hammerInvincible && player.health > 0 &&
           player.x >= left && player.x <= right && player.y >= top && player.y <= bottom &&
           this.segmentHitsCircle(x, y, dx, dy, lengthSquared, player.x, player.y, 10)) {
-        this.damagePlayer(damage, { name: projectile.sourceName || "未知怪物", skill: projectile.skill });
+        const prevMounted = this.mountedCamelId;
+        this.damagePlayer(damage, { id: projectile.sourceMobId, name: projectile.sourceName || "未知怪物", skill: projectile.skill });
+        if (projectile.type === "venom_sting" && !prevMounted) {
+          player.applySlow?.(0.5, 0.5);
+          this.audio?.cue?.("venomHit", player);
+          this.spawnDesertVfx?.("venom_splash", nextX, nextY);
+          this.showToast?.("被蝎子毒刺命中！移速降低 50%", 1800);
+        }
         return false;
       }
       projectile.x = nextX;
@@ -1280,6 +2841,7 @@
     findMobAtPointer(worldX, worldY) {
       return this.mobs.find((mob) =>
         !mob.dying &&
+        mob.id !== this.mountedCamelId &&
         (mob.type === "enderman" ? this.endermanHitTest(mob, { x: worldX, y: worldY }) :
           Math.hypot(mob.x - worldX, mob.y - worldY) < 14) &&
         Math.hypot(mob.x - this.player.x, mob.y - this.player.y) <= 2.6 * CONFIG.TILE_SIZE

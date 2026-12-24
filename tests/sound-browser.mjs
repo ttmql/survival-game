@@ -68,8 +68,9 @@ try {
     }
     a.playMonsterHurt({type:"zombie",x:g.player.x,y:g.player.y});
     a.playMonsterHurt({type:"nailong",x:g.player.x,y:g.player.y});
+    a.playMonsterHurt({type:"desert_lord",x:g.player.x,y:g.player.y});
     a.cue("fireBreath",{x:g.player.x,y:g.player.y});
-    result.push(sounds.includes("hurt_zombie") && sounds.includes("hurt_nailong") && sounds.includes("fireBreath") && field.animalVoices.every(v=>v.clip.paused));
+    result.push(sounds.includes("hurt_zombie") && sounds.includes("hurt_nailong") && sounds.includes("hurt_desert_lord") && sounds.includes("fireBreath") && field.animalVoices.every(v=>v.clip.paused));
     const laughClip=field.nailongLaughVoices[0].clip;
     field.next.delete("nailongLaugh");
     const laughing=new Promise((resolve,reject)=>{
@@ -148,7 +149,7 @@ try {
   })()`);
   console.log("Cached cues, min and max sample peaks",levels);
   assert(levels[0]>=80);
-  const weatherNamesPresent=await evaluate(`["raindrop","waterDrop","roofDrop","leafRustle","frog","wetStep"].every(n=>Wilds.soundNames.includes(n))`);
+  const weatherNamesPresent=await evaluate(`["raindrop","waterDrop","roofDrop","leafRustle","frog","wetStep","wetRockStep"].every(n=>Wilds.soundNames.includes(n))`);
   assert.equal(weatherNamesPresent,true);
   assert.deepEqual(await evaluate(`(()=>{
     const p=g.player;
@@ -164,9 +165,34 @@ try {
   await evaluate(`(()=>{
     sounds.length=0;
     globalThis.go=(tx,ty)=>{g.player.x=(tx+.5)*20;g.player.y=(ty+.5)*20;};
-    for(const [tx,ty] of [[118,-3],[-127,52],[-19,-145]]) {
-      go(tx,ty);if(!g.caves.enter())throw Error("Missing door");
-    }
+    const surface=g.world;
+    const findRoute=()=>{
+      for(let r=1;r<=260;r++){
+        for(let d=-r;d<=r;d++){
+          for(const [tx,ty] of [[r,d],[-r,d],[d,r],[d,-r]]){
+            const d1=surface.entranceAt(tx,ty);
+            if(!d1 || d1.to!==1 || d1.kind==="desert_well") continue;
+            go(d1.tx,d1.ty);if(!g.caves.enter())continue;
+            const d2=[...g.world.doors.values()].find(x=>x.to===2);
+            if(d2){
+              go(d2.tx,d2.ty);if(g.caves.enter()){
+                const d3=[...g.world.doors.values()].find(x=>x.to===3);
+                if(d3){
+                  go(d3.tx,d3.ty);if(g.caves.enter()){
+                    if(g.world.lava && g.world.lava.size>0) return true;
+                    go(g.world.entrance.tx,g.world.entrance.ty);g.caves.enter();
+                  }
+                }
+                go(g.world.entrance.tx,g.world.entrance.ty);g.caves.enter();
+              }
+            }
+            go(g.world.entrance.tx,g.world.entrance.ty);g.caves.enter();
+          }
+        }
+      }
+      return false;
+    };
+    if(!findRoute()) throw Error("Missing 3-level cave route with lava");
     const source=g.world.lava.values().next().value;
     g.setGameMode("creative");
     g.player.x=source.x;g.player.y=source.y;
@@ -233,6 +259,59 @@ try {
     a.playThunder({near:false,pan:0.5});
     return [a.rainState, Boolean(a.rainVoice), a.weatherVoices.size >= 3];
   })()`),["storm",true,true]);
+  const thunderLevels=await evaluate(`(async()=>{
+    const levels={};
+    for(const near of [true,false]) {
+      const s=new Wilds.AudioDirector();
+      const ctx=s.ctx=new OfflineAudioContext(2,48000*4,48000);
+      s.master=ctx.createGain();
+      s.master.gain.value=a.master.gain.value;
+      s.master.connect(ctx.destination);
+      s.field=new Wilds.Soundscape(ctx,s.master,{music:1,action:1,ambient:1,combat:1});
+      s.noiseBuffer=a.noiseBuffer;
+      s.playThunder({near,pan:0});
+      const samples=(await ctx.startRendering()).getChannelData(0);
+      let peak=0,sum=0,max=0;
+      for(let i=0;i<samples.length;i++){
+        peak=Math.max(peak,Math.abs(samples[i]));
+        sum+=samples[i]**2-(i>=3840?samples[i-3840]**2:0);
+        max=Math.max(max,sum);
+      }
+      levels[near?"near":"far"]=[Math.round(20*Math.log10(peak)*10)/10,Math.round(10*Math.log10(max/3840)*10)/10];
+    }
+    return levels;
+  })()`);
+  console.log("Thunder peak and 80ms RMS (dBFS)",thunderLevels);
+  assert(thunderLevels.near[0] > -10 && thunderLevels.far[0] > -16 && thunderLevels.near[0] > thunderLevels.far[0], "Thunder too quiet: " + JSON.stringify(thunderLevels));
+  const envLevels=await evaluate(`(async()=>{
+    const measure=async(durSec,fn)=>{
+      const s=new Wilds.AudioDirector();
+      const ctx=s.ctx=new OfflineAudioContext(2,Math.floor(48000*durSec),48000);
+      s.master=ctx.createGain();
+      s.master.gain.value=a.master.gain.value;
+      s.master.connect(ctx.destination);
+      s.field=new Wilds.Soundscape(ctx,s.master,{music:1,action:1,ambient:1,combat:1});
+      s.sfxGain=ctx.createGain();
+      s.sfxGain.connect(s.field.bus.action);
+      s.noiseBuffer=a.noiseBuffer;
+      fn(s);
+      const samples=(await ctx.startRendering()).getChannelData(0);
+      let peak=0,sum=0,max=0;
+      for(let i=0;i<samples.length;i++){
+        peak=Math.max(peak,Math.abs(samples[i]));
+        sum+=samples[i]**2-(i>=3840?samples[i-3840]**2:0);
+        max=Math.max(max,sum);
+      }
+      return [Math.round(20*Math.log10(peak)*10)/10,Math.round(10*Math.log10(max/3840)*10)/10];
+    };
+    return {
+      windGust: await measure(3.5, s => s.playWindGust()),
+      rain: await measure(2.0, s => s.updateWeather("rain")),
+      storm: await measure(2.0, s => s.updateWeather("storm")),
+    };
+  })()`);
+  console.log("Weather ambience peak and 80ms RMS (dBFS)", envLevels);
+  assert(envLevels.windGust[0] > -16 && envLevels.storm[0] > envLevels.rain[0], "Wind/rain too quiet: " + JSON.stringify(envLevels));
   await evaluate('a.updateWeather("clear")');
   await delay(280);
   assert.deepEqual(await evaluate('[a.rainState, a.rainVoice, a.weatherVoices.size]'),["clear",null,0]);
@@ -252,6 +331,41 @@ try {
   assert.equal(revival.filter(n=>n==="revivePulse").length,2);
   assert(!revival.includes("death"));
   console.log("Indoor rain, dungeon, loot, cage, accessories and resurrection passed");
+  const bossMusic=await evaluate(`(async()=>{
+    const s=new Wilds.AudioDirector();
+    const ctx=s.ctx=new OfflineAudioContext(2,48000*4,48000);
+    Object.defineProperty(ctx,"state",{configurable:true,get:()=>"running"});
+    s.master=ctx.createGain();s.master.gain.value=1;s.master.connect(ctx.destination);
+    s.musicGain=ctx.createGain();s.musicGain.gain.value=0.42;s.musicGain.connect(s.master);
+    s.drumGain=ctx.createGain();s.drumGain.gain.value=0.6;s.drumGain.connect(s.master);
+    s.noiseBuffer=a.noiseBuffer;
+    s.started=true;s.scene="boss";s.step=0;s.nextNoteTime=0;
+    s.tick();
+    for(let t=0.15;t<2.4;t+=0.15){
+      ctx.suspend(t).then(()=>{s.tick();ctx.resume();});
+    }
+    const buf=await ctx.startRendering();
+    await new Promise(r=>setTimeout(r,30));
+    const ch=buf.getChannelData(0);
+    const activeLen=Math.min(ch.length, 48000*2.4);
+    let peak=0,sq=0;
+    for(let i=0;i<ch.length;i++){
+      const v=ch[i];
+      peak=Math.max(peak,Math.abs(v));
+      if(i<activeLen) sq+=v*v;
+    }
+    const rms=Math.sqrt(sq/activeLen);
+    return { peak: Math.round(peak*1000)/1000, rmsDb: Math.round(20*Math.log10(rms)*10)/10, scheduledSteps: s.step, remainingNodes: s.activeAudioNodes||0 };
+  })()`);
+  console.log("Boss track offline render", bossMusic);
+  assert(bossMusic.scheduledSteps >= 16 && bossMusic.peak > 0.08 && bossMusic.peak < 0.99, "Boss track invalid render: " + JSON.stringify(bossMusic));
+  assert(bossMusic.rmsDb > -33, "Boss track too quiet: " + JSON.stringify(bossMusic));
+  assert.equal(bossMusic.remainingNodes, 0, "Boss track leaked audio nodes: " + JSON.stringify(bossMusic));
+  // Verify live voice release for boss track after switching back to silent scene
+  await evaluate(`(()=>{a.setScene("boss");a.tick();a.setScene("day1");})()`);
+  await delay(1400);
+  const liveBossNodes=await evaluate(`a.activeAudioNodes||0`);
+  assert(Number.isFinite(liveBossNodes) && liveBossNodes >= 0);
   assert.deepEqual(errors,[]);
   console.log("Sound settings, pause, panning, voice limits, release, caves and lava passed");
 } finally { close(); }

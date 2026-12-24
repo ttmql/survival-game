@@ -50,22 +50,94 @@
       ctx.restore();
     },
 
-    drawWeather(weather, displayTime, lightning = 0) {
+    drawWeather(weather, displayTime, lightning = 0, options = {}) {
       if (weather !== "rain" && weather !== "storm") return;
       const ctx = this.ctx;
       ctx.save();
       const storm = weather === "storm";
-      const windShift = storm ? 2.8 + Math.sin(displayTime * 0.9) * 1.4 : 1.5;
-      ctx.strokeStyle = storm ? "#b9dfff70" : "#c8eaff4a";
-      ctx.lineWidth = 0.7;
-      ctx.beginPath();
-      for (let i = 0; i < (storm ? 195 : 95); i++) {
-        const a = (i * 173.17 + displayTime * (storm ? 68 : 42)) % VIEW_W;
-        const b = (i * 83.71 + displayTime * (224 + i % 7 * 12)) % VIEW_H;
-        ctx.moveTo(a, b);
-        ctx.lineTo(a + windShift, b + (storm ? 9 : 6));
+      const sandstorm = Boolean(options?.sandstorm);
+      const wind = options?.wind;
+      if (sandstorm) {
+        // Warm golden sand haze lowers clarity slightly + drifting horizontal sand streaks + sparse mist drops.
+        ctx.fillStyle = storm ? "rgba(218, 174, 88, 0.24)" : "rgba(218, 176, 94, 0.16)";
+        ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+        const vx = wind?.x || (storm ? 28 : 20);
+        const vy = wind?.y || 4;
+        ctx.strokeStyle = "rgba(247, 221, 148, 0.42)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        const dustCount = storm ? 95 : 58;
+        for (let i = 0; i < dustCount; i++) {
+          const sx = ((i * 151.3 + displayTime * (vx * 5.2 + (i % 5) * 14)) % VIEW_W + VIEW_W) % VIEW_W;
+          const sy = ((i * 97.7 + displayTime * (vy * 4.5 + (i % 4) * 7)) % VIEW_H + VIEW_H) % VIEW_H;
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + Math.sign(vx || 1) * (5 + (i % 4) * 2), sy + (vy / Math.max(1, Math.hypot(vx, vy))) * 4);
+        }
+        ctx.stroke();
+
+        // Tiny sparse desert rain ("极小的雨")
+        ctx.strokeStyle = "rgba(205, 228, 240, 0.25)";
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        for (let i = 0; i < (storm ? 24 : 14); i++) {
+          const rx = ((i * 193.1 + displayTime * (vx * 2 + 24)) % VIEW_W + VIEW_W) % VIEW_W;
+          const ry = (i * 89.3 + displayTime * 190) % VIEW_H;
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx + Math.sign(vx || 1) * 2.2, ry + 4);
+        }
+        ctx.stroke();
+
+        // Occasional tumbling brushweed rolling downwind during sandstorms
+        const tumbleCount = storm ? 4 : 3;
+        const speedMag = Math.max(8, Math.hypot(vx, vy));
+        const nx = vx / speedMag;
+        const ny = vy / speedMag;
+        const spanW = VIEW_W + 90;
+        const spanH = VIEW_H + 90;
+        for (let i = 0; i < tumbleCount; i++) {
+          const speed = (storm ? 76 : 54) + i * 11;
+          const px = ((i * 197 + displayTime * nx * speed) % spanW + spanW) % spanW - 45;
+          const py = ((i * 113 + displayTime * ny * speed) % spanH + spanH) % spanH - 45;
+          const bounce = Math.abs(Math.sin(displayTime * (4.2 + i * 0.6) + i * 1.9)) * (storm ? 5.5 : 4.0);
+          const r = 4.6 + (i % 2) * 1.4;
+          const rot = displayTime * (nx >= 0 ? 5.5 : -5.5) + i * 1.4;
+          // Ground shadow
+          ctx.fillStyle = "rgba(68, 44, 14, 0.28)";
+          ctx.beginPath();
+          ctx.ellipse(px, py + r + 1, r * 0.95, 1.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Tangled dry twigs rotating with the wind
+          ctx.save();
+          ctx.translate(px, py - bounce);
+          ctx.rotate(rot);
+          ctx.strokeStyle = "#704d24";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 1.85);
+          ctx.stroke();
+          ctx.strokeStyle = "#9c703b";
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.8, -r * 0.3); ctx.lineTo(r * 0.7, r * 0.5);
+          ctx.moveTo(-r * 0.4, r * 0.8); ctx.lineTo(r * 0.6, -r * 0.6);
+          ctx.moveTo(0, -r); ctx.lineTo(-r * 0.2, r * 0.85);
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        const windShift = storm ? 2.8 + Math.sin(displayTime * 0.9) * 1.4 : 1.5;
+        ctx.strokeStyle = storm ? "#b9dfff70" : "#c8eaff4a";
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        for (let i = 0; i < (storm ? 195 : 95); i++) {
+          const a = (i * 173.17 + displayTime * (storm ? 68 : 42)) % VIEW_W;
+          const b = (i * 83.71 + displayTime * (224 + i % 7 * 12)) % VIEW_H;
+          ctx.moveTo(a, b);
+          ctx.lineTo(a + windShift, b + (storm ? 9 : 6));
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
       if (lightning > 0.005) {
         const alpha = Math.min(this.reduceMotion ? 0.18 : 0.52, lightning * (this.reduceMotion ? 0.3 : 0.72));
         ctx.fillStyle = "rgba(218, 236, 255, " + alpha.toFixed(3) + ")";
@@ -212,10 +284,13 @@
       ctx.globalCompositeOperation = "source-over";
 
       const torches = lighting.darkness > 0.02 && placedObjects
-        ? placedObjects.filter((object) => object.type === "torch")
+        ? placedObjects.filter((object) => object.type === "torch" || object.type === "floor_lantern")
         : [];
       const activeRespawns = lighting.darkness > 0.02 && placedObjects
         ? placedObjects.filter((object) => object.type === "respawn_stele" && object.active)
+        : [];
+      const activeTotems = placedObjects
+        ? placedObjects.filter((object) => object.type === "desert_totem" && object.activated)
         : [];
 
       if (lighting.darkness > 0.001) {
@@ -225,15 +300,16 @@
         lightCtx.fillStyle = "rgba(5, 12, 29, " + lighting.darkness.toFixed(3) + ")";
         lightCtx.fillRect(0, 0, VIEW_W, VIEW_H);
 
-        if (torches.length > 0 || activeRespawns.length > 0 || portalLights.length > 0) {
+        if (torches.length > 0 || activeRespawns.length > 0 || activeTotems.length > 0 || portalLights.length > 0) {
           lightCtx.globalCompositeOperation = "destination-out";
 
           for (const torch of torches) {
             const sx = torch.tx * TILE - camX + TILE / 2;
             const sy = torch.ty * TILE - camY + TILE / 2;
-            const flicker = this.reduceMotion ? 1 : 0.96 + Math.sin(time * 7 + torch.id) * 0.04;
-            const radius = TORCH_LIGHT_RADIUS * flicker;
-            if (sprites?.torchHole) {
+            const isLantern = torch.type === "floor_lantern";
+            const flicker = this.reduceMotion ? 1 : 0.96 + Math.sin(time * (isLantern ? 4.5 : 7) + torch.id) * 0.04;
+            const radius = TORCH_LIGHT_RADIUS * (isLantern ? 1.15 : 1) * flicker;
+            if (!isLantern && sprites?.torchHole) {
               lightCtx.drawImage(sprites.torchHole, sx - radius, sy - radius, radius * 2, radius * 2);
             } else {
               const hole = lightCtx.createRadialGradient(sx, sy, TILE * 0.45, sx, sy, radius);
@@ -243,7 +319,7 @@
               hole.addColorStop(0.9, "rgba(0, 0, 0, 0.18)");
               hole.addColorStop(1, "rgba(0, 0, 0, 0)");
               lightCtx.fillStyle = hole;
-              lightCtx.fillRect(0, 0, VIEW_W, VIEW_H);
+              lightCtx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
             }
           }
 
@@ -263,6 +339,19 @@
               lightCtx.fillStyle = hole;
               lightCtx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
             }
+          }
+
+          for (const totem of activeTotems) {
+            const sx = totem.tx * TILE - camX + TILE / 2;
+            const sy = totem.ty * TILE - camY + TILE / 2;
+            const pulse = this.reduceMotion ? 1 : 0.95 + Math.sin(time * 4 + totem.id) * 0.05;
+            const radius = TORCH_LIGHT_RADIUS * 1.25 * pulse;
+            const hole = lightCtx.createRadialGradient(sx, sy, TILE * 0.6, sx, sy, radius);
+            hole.addColorStop(0, "rgba(0, 0, 0, 0.98)");
+            hole.addColorStop(0.55, "rgba(0, 0, 0, 0.85)");
+            hole.addColorStop(1, "rgba(0, 0, 0, 0)");
+            lightCtx.fillStyle = hole;
+            lightCtx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
           }
 
           for (const portal of portalLights) {
@@ -292,18 +381,51 @@
         for (const torch of torches) {
           const sx = torch.tx * TILE - camX + TILE / 2;
           const sy = torch.ty * TILE - camY + TILE / 2;
-          const flicker = this.reduceMotion ? 1 : 0.92 + Math.sin(time * 11 + torch.id) * 0.08;
-          if (sprites?.torchGlow) {
+          const isLantern = torch.type === "floor_lantern";
+          const flicker = this.reduceMotion ? 1 : 0.92 + Math.sin(time * (isLantern ? 5.2 : 11) + torch.id) * 0.08;
+          if (!isLantern && sprites?.torchGlow) {
             ctx.globalAlpha = flicker;
             ctx.drawImage(sprites.torchGlow, sx - TORCH_CORE_RADIUS, sy - TORCH_CORE_RADIUS, TORCH_CORE_RADIUS * 2, TORCH_CORE_RADIUS * 2);
           } else {
-            const glow = ctx.createRadialGradient(sx, sy, 2, sx, sy, TORCH_CORE_RADIUS);
-            glow.addColorStop(0, "rgba(255, 169, 85, " + (0.17 * flicker).toFixed(3) + ")");
-            glow.addColorStop(0.45, "rgba(255, 146, 69, " + (0.08 * flicker).toFixed(3) + ")");
-            glow.addColorStop(1, "rgba(255, 130, 60, 0)");
+            const rad = isLantern ? TORCH_CORE_RADIUS * 1.25 : TORCH_CORE_RADIUS;
+            const glow = ctx.createRadialGradient(sx, sy, 2, sx, sy, rad);
+            if (isLantern) {
+              glow.addColorStop(0, "rgba(255, 240, 148, " + (0.28 * flicker).toFixed(3) + ")");
+              glow.addColorStop(0.48, "rgba(182, 232, 165, " + (0.12 * flicker).toFixed(3) + ")");
+              glow.addColorStop(1, "rgba(120, 200, 150, 0)");
+            } else {
+              glow.addColorStop(0, "rgba(255, 169, 85, " + (0.17 * flicker).toFixed(3) + ")");
+              glow.addColorStop(0.45, "rgba(255, 146, 69, " + (0.08 * flicker).toFixed(3) + ")");
+              glow.addColorStop(1, "rgba(255, 130, 60, 0)");
+            }
             ctx.fillStyle = glow;
-            ctx.fillRect(sx - TORCH_CORE_RADIUS, sy - TORCH_CORE_RADIUS, TORCH_CORE_RADIUS * 2, TORCH_CORE_RADIUS * 2);
+            ctx.fillRect(sx - rad, sy - rad, rad * 2, rad * 2);
           }
+        }
+        ctx.restore();
+      }
+
+      if (portalLights.some(l => l.glowColor)) {
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+        for (const light of portalLights) {
+          if (!light.glowColor) continue;
+          const sx = light.x - camX;
+          const sy = light.y - camY;
+          const r = light.glowColor === "angler" ? TILE * 2.1 : TILE * 1.8;
+          const pulse = this.reduceMotion ? 0.9 : 0.78 + Math.sin(time * 4.5 + light.x * 0.1) * 0.22;
+          const glow = ctx.createRadialGradient(sx, sy, 1, sx, sy, r);
+          if (light.glowColor === "jelly") {
+            glow.addColorStop(0, "rgba(126, 232, 255, " + (0.32 * pulse).toFixed(3) + ")");
+            glow.addColorStop(0.55, "rgba(168, 126, 255, " + (0.15 * pulse).toFixed(3) + ")");
+            glow.addColorStop(1, "rgba(96, 150, 255, 0)");
+          } else {
+            glow.addColorStop(0, "rgba(255, 238, 128, " + (0.42 * pulse).toFixed(3) + ")");
+            glow.addColorStop(0.5, "rgba(255, 186, 68, " + (0.18 * pulse).toFixed(3) + ")");
+            glow.addColorStop(1, "rgba(255, 148, 36, 0)");
+          }
+          ctx.fillStyle = glow;
+          ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
         }
         ctx.restore();
       }
@@ -326,6 +448,24 @@
             ctx.fillStyle = glow;
             ctx.fillRect(sx - TILE * 1.9, sy - TILE * 1.9, TILE * 3.8, TILE * 3.8);
           }
+        }
+        ctx.restore();
+      }
+
+      if (activeTotems.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+        for (const totem of activeTotems) {
+          const sx = totem.tx * TILE - camX + TILE / 2;
+          const sy = totem.ty * TILE - camY + TILE / 2 - 6;
+          const pulse = this.reduceMotion ? 0.85 : 0.78 + Math.sin(time * 4.2 + totem.id) * 0.22;
+          const r = TILE * 3.2;
+          const glow = ctx.createRadialGradient(sx, sy, 2, sx, sy, r);
+          glow.addColorStop(0, "rgba(255, 240, 155, " + (0.55 * pulse).toFixed(3) + ")");
+          glow.addColorStop(0.35, "rgba(255, 198, 72, " + (0.3 * pulse).toFixed(3) + ")");
+          glow.addColorStop(1, "rgba(255, 168, 36, 0)");
+          ctx.fillStyle = glow;
+          ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
         }
         ctx.restore();
       }

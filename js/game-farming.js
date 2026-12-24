@@ -5,26 +5,59 @@
   const { CONFIG, FEATURE, TERRAIN } = Wilds;
   const { MINING_RANGE, FARM_WORLD_ACTIONS, worldActionFor, visitNewColumns } = Wilds._game;
 
+  const SAND_CROPS = new Set(["cactus", "date_palm", "desert_aloe"]);
+  const MATURE_FEATURE_BY_CROP = Object.freeze({
+    sapling: FEATURE.TREE,
+    birch_sapling: FEATURE.BIRCH_TREE,
+    pine_tree: FEATURE.PINE_TREE,
+    apple_tree: FEATURE.APPLE_TREE,
+    cactus: FEATURE.FLOWER_CACTUS,
+    date_palm: FEATURE.DATE_PALM,
+    desert_aloe: FEATURE.DESERT_ALOE,
+  });
+  const CROP_SEED_ITEM = Object.freeze({
+    sapling: "sapling",
+    birch_sapling: "birch_sapling",
+    pine_tree: "pinecone",
+    apple_tree: "apple",
+    cactus: "cactus_fruit",
+    date_palm: "date_fruit",
+    desert_aloe: "aloe_seed",
+    wheat: "wheat_seed",
+    rice: "rice_seed",
+  });
+  const isTreeOrDesertCrop = (crop) => Boolean(crop && MATURE_FEATURE_BY_CROP[crop] != null);
+
+  class FarmFeatures extends Map {
+    add(key) {
+      return this.set(key, FEATURE.TREE);
+    }
+  }
+
   class FarmPlots extends Map {
     activeKeys = new Set();
     orderedActiveKeys = null;
     drawOrder = new Map();
     nextDrawOrder = 0;
+    version = 0;
 
     set(key, plot) {
       if (!this.has(key)) this.drawOrder.set(key, this.nextDrawOrder++);
       const active = Boolean((plot.soil && !plot.wet) ||
-        (plot.crop && (plot.growth < 3 || plot.crop === "sapling")));
+        (plot.crop && (plot.growth < 3 || isTreeOrDesertCrop(plot.crop))));
       if (active && !this.activeKeys.has(key)) {
         this.activeKeys.add(key);
         this.orderedActiveKeys = null;
       } else if (!active && this.activeKeys.delete(key)) this.orderedActiveKeys = null;
+      this.version += 1;
       return super.set(key, plot);
     }
 
     delete(key) {
+      const existed = this.has(key);
       if (this.activeKeys.delete(key)) this.orderedActiveKeys = null;
       this.drawOrder.delete(key);
+      if (existed) this.version += 1;
       return super.delete(key);
     }
 
@@ -34,6 +67,7 @@
       this.orderedActiveKeys = null;
       this.drawOrder.clear();
       this.nextDrawOrder = 0;
+      this.version += 1;
     }
 
     growingOrDryingKeys() {
@@ -55,11 +89,20 @@
     }
   }
 
-  function bindWorldFarming(world, trees = new Set()) {
+  function bindWorldFarming(world, trees = new FarmFeatures()) {
     const wrapped = { ...world };
     const base = wrapped.featureAt;
     const remove = wrapped.removeFeatureAt;
-    wrapped.featureAt = (x, y) => trees.has(x + "," + y) ? FEATURE.TREE : base(x, y);
+    wrapped.featureAt = (x, y) => {
+      const k = x + "," + y;
+      if (typeof trees.get === "function") {
+        const feat = trees.get(k);
+        if (feat != null) return feat;
+      } else if (trees.has(k)) {
+        return FEATURE.TREE;
+      }
+      return base(x, y);
+    };
     wrapped.removeFeatureAt = (x, y) => {
       trees.delete(x + "," + y);
       remove?.(x, y);
@@ -68,6 +111,7 @@
   }
 
   Wilds.FarmPlots = FarmPlots;
+  Wilds.FarmFeatures = FarmFeatures;
   Wilds.bindWorldFarming = bindWorldFarming;
 
   Object.assign(Wilds.Game.prototype, {
@@ -93,6 +137,7 @@
         soil.growth = Math.min(3, soil.growth + 1);
         if (--held.stack.count <= 0) this.inventory.removeSlot(held.area, held.index);
         if (soil.growth >= 3) this.finishFarmGrowth(key, soil);
+        else this.farm.set(key, soil);
         this.audio?.cue?.("fertilize", { tx, ty });
       } else if (action === "waterSoil") {
         const result = this.inventory.craft({ output: "glass_bottle", count: 1, costs: { [item.id]: 1 } });
@@ -113,19 +158,28 @@
         this.audio?.playPourWater?.();
       } else if (action === "till") {
         if (this.world.entranceAt?.(tx, ty) || this.world.terrainAt(tx, ty) !== TERRAIN.GRASS ||
-            this.world.isDug(tx, ty) || this.world.featureAt(tx, ty) !== FEATURE.NONE ||
+            this.world.featureAt(tx, ty) !== FEATURE.NONE ||
             this.objectsAt(tx, ty).length || soil) return true;
         this.farm.set(key, { tx, ty, soil: true, wet: false, dryAge: 0 });
         this.consumeToolDurability({ area: held.area, index: held.index, itemId: item.id });
         this.audio?.playDig?.();
       } else {
+        const sandPlant = Boolean(item.sandPlant || SAND_CROPS.has(item.plant));
         const water = item.plant === "rice";
         if (soil?.crop || this.objectsAt(tx, ty).length || this.world.featureAt(tx, ty) !== FEATURE.NONE ||
-            (water ? this.world.waterDepthAt(tx, ty) !== 1 : !soil?.soil)) return true;
-        const f = soil || { tx, ty };
-        f.crop = item.plant;
-        f.growth = 0;
-        this.farm.set(key, f);
+            this.world.entranceAt?.(tx, ty)) return true;
+        if (sandPlant) {
+          if (this.world.terrainAt(tx, ty) !== TERRAIN.DESERT ||
+              this.world.isDesertRockAt?.(tx, ty) ||
+              this.world.isProtectedDesertTile?.(tx, ty)) return true;
+          this.farm.set(key, { tx, ty, crop: item.plant, growth: 0 });
+        } else {
+          if (water ? this.world.waterDepthAt(tx, ty) !== 1 : !soil?.soil) return true;
+          const f = soil || { tx, ty };
+          f.crop = item.plant;
+          f.growth = 0;
+          this.farm.set(key, f);
+        }
         if (--held.stack.count <= 0) this.inventory.removeSlot(held.area, held.index);
         this.audio?.cue?.("plant", { tx, ty });
       }
@@ -194,8 +248,10 @@
             continue;
           }
         }
-        if (weather === "storm" || !plot.crop || (plot.growth >= 3 && plot.crop !== "sapling")) continue;
-        if (plot.crop === "sapling" || lit((plot.tx + 0.5) * CONFIG.TILE_SIZE, (plot.ty + 0.5) * CONFIG.TILE_SIZE)) {
+        const transforms = isTreeOrDesertCrop(plot.crop);
+        const sandCrop = SAND_CROPS.has(plot.crop);
+        if ((!sandCrop && weather === "storm") || !plot.crop || (plot.growth >= 3 && !transforms)) continue;
+        if (transforms || lit((plot.tx + 0.5) * CONFIG.TILE_SIZE, (plot.ty + 0.5) * CONFIG.TILE_SIZE)) {
           plot.growth = Math.min(3, plot.growth + days);
           if (plot.growth >= 3) this.finishFarmGrowth(key, plot);
         }
@@ -219,10 +275,12 @@
     },
 
     finishFarmGrowth(key, plot) {
-      if (plot.crop === "sapling") {
+      const featureId = MATURE_FEATURE_BY_CROP[plot.crop];
+      if (featureId != null) {
         this.farm.delete(key);
-        this.farmTrees.add(key);
-        this.invalidateRooms();
+        if (typeof this.farmTrees.set === "function") this.farmTrees.set(key, featureId);
+        else this.farmTrees.add(key);
+        this.invalidateRooms?.();
         this.mapTerrainVersion = (this.mapTerrainVersion || 0) + 1;
       } else {
         this.farm.set(key, plot);
@@ -233,9 +291,10 @@
       const key = this.tileKey(tx, ty);
       const f = this.farm.get(key);
       if (!f?.crop) return;
-      const id = f.crop === "sapling" ? "sapling" : f.crop + "_seed";
+      const transforms = isTreeOrDesertCrop(f.crop);
+      const id = CROP_SEED_ITEM[f.crop] || (f.crop + "_seed");
       this.spawnDrop(id, f.growth >= 3 ? 2 : 1, tx, ty);
-      if (f.growth >= 3 && f.crop !== "sapling") this.spawnDrop(f.crop, 1, tx, ty);
+      if (f.growth >= 3 && !transforms) this.spawnDrop(f.crop, 1, tx, ty);
       delete f.crop;
       delete f.growth;
       if (f.soil) this.farm.set(key, f);

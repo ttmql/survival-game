@@ -72,6 +72,153 @@
     return Object.freeze({title,tempo,beats,length:steps.length,steps});
   }
 
+  // Epic 16-bar (256-step, 16th-note grid) original symphonic-metal boss theme in D minor / harmonic minor
+  // with a Neapolitan Eb turn in bar 13. Completely independent of the regular combat track.
+  function bossScore() {
+    const beats = 16;
+    const bars = 16;
+    const length = beats * bars;
+    const steps = Array.from({ length }, () => []);
+    const instruments = {};
+    const add = (step, instrument, pitch, len, volume, pan, role = "lead") => {
+      if (step < 0 || step >= length || pitch == null) return;
+      const timbre = instruments[instrument] ??= { instrument, wave: "sawtooth" };
+      steps[step].push({ timbre, pitch, length: len, volume, pan, role });
+    };
+
+    // Harmonic progression (MIDI roots):
+    // A: Dm -> Bb -> C -> A7 | A': Dm -> Bb -> Gm -> A7
+    // B: Bb -> C -> Dm -> F  | C:  Gm -> Eb (Neapolitan!) -> A7sus4 -> A7
+    const bassRoots = [
+      38, 34, 36, 33, // A: 砂暴战号
+      38, 34, 31, 33, // A': 陵主苏醒
+      34, 36, 38, 41, // B: 烈日断罪（史诗大副歌）
+      31, 39, 33, 33, // C: 绝境狂澜（沙漠异域转折）
+    ];
+    const choirChords = [
+      [50, 53, 57], [46, 50, 53], [48, 52, 55], [45, 49, 55],
+      [50, 53, 57], [46, 50, 53], [43, 46, 50], [45, 49, 55],
+      [46, 50, 53], [48, 52, 55], [50, 53, 57], [53, 57, 60],
+      [43, 46, 50], [51, 55, 58], [45, 50, 55], [45, 49, 55],
+    ];
+    // Tight 16th-note spiccato string ostinato intervals (offsets above root + 12)
+    const ostinatoShapes = [
+      [0, 12, 7, 12, 3, 12, 7, 12, 0, 12, 7, 12, 10, 7, 3, 7],   // Dm
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 9, 7, 4, 7],    // Bb
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 10, 7, 4, 7],   // C
+      [0, 12, 7, 12, 4, 12, 10, 12, 0, 12, 7, 12, 4, 7, 10, 12], // A7
+      [0, 12, 7, 12, 3, 12, 7, 12, 0, 12, 7, 12, 10, 7, 3, 7],   // Dm
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 9, 7, 4, 7],    // Bb
+      [0, 12, 7, 12, 3, 12, 7, 12, 0, 12, 7, 12, 10, 7, 3, 7],   // Gm
+      [0, 12, 4, 7, 10, 12, 16, 12, 1, 4, 7, 10, 12, 16, 19, 16],// A7 surge
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 11, 7, 4, 7],   // Bb (chorus)
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 12, 7, 4, 7],   // C
+      [0, 12, 7, 12, 3, 12, 7, 12, 0, 12, 7, 12, 12, 7, 3, 7],   // Dm
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 12, 7, 4, 7],   // F
+      [0, 12, 7, 12, 3, 12, 7, 12, 0, 12, 7, 12, 10, 7, 3, 7],   // Gm
+      [0, 12, 7, 12, 4, 12, 7, 12, 0, 12, 7, 12, 12, 7, 4, 7],   // Eb (Neapolitan)
+      [0, 12, 7, 12, 5, 12, 7, 12, 0, 12, 7, 12, 10, 7, 5, 7],   // A7sus4
+      [0, 4, 7, 10, 12, 16, 19, 16, 4, 7, 10, 12, 16, 19, 22, 19], // A7 turnaround
+    ];
+    // Memorable heroic minor lead melody (16 sixteenth-notes per bar; 0 = rest, -1 = tie/hold)
+    const leadBars = [
+      // Section A: iconic brass horn motif & rhythmic drive
+      [74, -1, -1, 77, 81, -1, 79, 77, 76, -1, 77, 74, 0, 74, 77, 81],
+      [82, -1, -1, 81, 79, -1, 77, 74, 77, -1, -1, -1, 0, 77, 79, 81],
+      [79, -1, -1, 76, 79, -1, 84, -1, 82, 81, 79, 77, 76, -1, 74, 76],
+      [73, -1, -1, 76, 81, -1, 79, 76, 73, -1, 0, 76, 79, 77, 76, 73],
+      // Section A': escalated octave answer & harmonic minor run into chorus
+      [74, -1, -1, 77, 81, -1, 86, -1, 84, 82, 81, 79, 77, -1, 74, 77],
+      [82, -1, -1, 84, 86, -1, 82, 81, 79, -1, 77, -1, 0, 77, 81, 82],
+      [79, -1, -1, 82, 86, -1, 84, 82, 81, -1, 79, 77, 79, -1, 81, 82],
+      [81, -1, -1, 79, 76, -1, 73, -1, 69, 70, 73, 74, 76, 77, 79, 81],
+      // Section B: soaring epic chorus with climax at F6 (89)
+      [82, -1, -1, -1, 81, -1, 82, 84, 86, -1, -1, 82, 81, -1, 77, -1],
+      [84, -1, -1, -1, 82, -1, 84, 86, 88, -1, -1, 84, 81, -1, 79, -1],
+      [86, -1, -1, 84, 86, -1, 89, -1, 88, -1, 86, 84, 81, -1, 84, 86],
+      [89, -1, -1, 88, 86, -1, 84, -1, 81, -1, -1, 84, 86, 84, 81, 79],
+      // Section C: desert Neapolitan Eb climax & furious turnaround
+      [79, -1, -1, 82, 86, -1, 82, 79, 82, -1, 81, 79, 77, -1, 79, -1],
+      [87, -1, -1, 86, 82, -1, 79, -1, 82, 86, 87, -1, 86, -1, 82, 79],
+      [81, -1, -1, 79, 81, -1, 86, -1, 85, -1, -1, 81, 79, -1, 76, -1],
+      [85, -1, 81, 79, 76, -1, 73, -1, 73, 76, 79, 81, 85, 81, 79, 76],
+    ];
+    // Relentless metal gallop bass pattern (0 = root, 7 = fifth, 12 = octave)
+    const gallopBase = [0, 0, 12, 0, 0, 12, 0, 7, 0, 0, 12, 0, 12, 0, 7, 12];
+    const gallopFury = [0, 0, 12, 0, 7, 12, 0, 12, 0, 0, 12, 0, 12, 7, 12, 0];
+    const bellHits = new Set([0, 4, 8, 13]);
+
+    for (let bar = 0; bar < bars; bar += 1) {
+      const base = bar * beats;
+      const root = bassRoots[bar];
+      const section = Math.floor(bar / 4);
+      const energy = [0.9, 0.98, 1.08, 1.12][section];
+
+      // 1. Driving gallop sub+saw bass
+      const bassPat = section >= 2 || bar % 4 === 3 ? gallopFury : gallopBase;
+      bassPat.forEach((semi, at) => {
+        const accent = at % 4 === 0;
+        const len = accent ? 1.05 : 0.78;
+        add(base + at, "boss_riff", root + semi, len, (accent ? 0.19 : 0.145) * energy, -0.08, "bass");
+      });
+
+      // 2. Spiccato 16th-note orchestral string ostinato
+      const ost = ostinatoShapes[bar];
+      ost.forEach((semi, at) => {
+        if (section === 0 && at % 2 === 1 && bar < 2) return;
+        const accent = at % 4 === 0;
+        add(
+          base + at,
+          "boss_strings",
+          root + 12 + semi,
+          accent ? 0.95 : 0.72,
+          (accent ? 0.118 : 0.084) * energy,
+          at % 2 === 0 ? -0.34 : 0.34,
+          "ostinato"
+        );
+      });
+
+      // 3. Broad temple choir pad supporting harmonies
+      choirChords[bar].forEach((pitch, idx) => {
+        add(base, "boss_choir", pitch, beats + 0.8, 0.062 * energy, [-0.45, 0, 0.45][idx], "pad");
+        if (section >= 2) {
+          add(base + 8, "boss_choir", pitch + 12, 8.2, 0.042 * energy, [0.4, 0, -0.4][idx], "harmony");
+        }
+      });
+
+      // 4. Doom tubular bell on major structural entries
+      if (bellHits.has(bar)) {
+        add(base, "boss_bell", root + 24, 10, 0.13 * energy, 0, "bell");
+      }
+
+      // 5. Heroic brass lead + sub-octave doubling + soaring chorus strings
+      const phrase = leadBars[bar];
+      phrase.forEach((note, at) => {
+        if (note <= 0) return;
+        let len = 1;
+        while (at + len < beats && phrase[at + len] === -1) len += 1;
+        const accent = at === 0 || at === 4 || at === 8 || len >= 3;
+        const noteLen = Math.max(0.88, len * 0.96);
+        add(base + at, "boss_brass", note, noteLen, (accent ? 0.225 : 0.175) * energy, 0.12, "lead");
+        if (accent || section >= 2) {
+          add(base + at, "boss_brass", note - 12, Math.max(0.8, noteLen * 0.9), 0.105 * energy, -0.16, "harmony");
+        }
+        if (section >= 2 || (section === 1 && len >= 2)) {
+          add(base + at, "boss_strings", note, Math.max(0.85, noteLen * 0.98), (section >= 2 ? 0.125 : 0.082) * energy, -0.24, "lead");
+        }
+      });
+    }
+
+    return Object.freeze({
+      title: "烈日陵主·断罪",
+      tempo: 312,
+      beats,
+      length,
+      steps,
+      drums: "boss_epic",
+    });
+  }
+
   const TRACKS = Object.freeze({
     cave1:cavernScore("沉岩之下",116,8,[
       [38,[45,53,64],[74,77,81,0,79,77,76,74]],
@@ -525,6 +672,7 @@
       ],
       drums: "combat",
     }),
+    boss: bossScore(),
   });
 
   /**
@@ -545,6 +693,8 @@
       this.compressor = null;
       this.noiseBuffer = null;
       this.rainBuffer = null;
+      this.windBuffer = null;
+      this.thunderBuffer = null;
       this.weatherVoices = new Set();
       this.nextGust = 0;
       this.scene = null;
@@ -570,7 +720,7 @@
       };
       this.volumes = globalThis.Wilds.soundSettings?.readVolumes();
       this.muted = false;
-      this.musicLevel = 0.24;
+      this.musicLevel = 0.42;
     }
 
     start() {
@@ -589,9 +739,9 @@
           this.master = this.ctx.createGain();
           this.master.gain.value = 0.7;
           this.compressor = this.ctx.createDynamicsCompressor();
-          this.compressor.threshold.value = -18;
-          this.compressor.knee.value = 20;
-          this.compressor.ratio.value = 3;
+          this.compressor.threshold.value = -6;
+          this.compressor.knee.value = 12;
+          this.compressor.ratio.value = 4;
           this.compressor.attack.value = 0.006;
           this.compressor.release.value = 0.22;
           this.master.connect(this.compressor);
@@ -604,7 +754,7 @@
           this.combatGain = combat;
           this.musicFilter = this.ctx.createBiquadFilter();
           this.musicFilter.type = "lowpass";
-          this.musicFilter.frequency.value = 5200;
+          this.musicFilter.frequency.value = 5800;
           this.musicGain = this.ctx.createGain();
           this.musicGain.gain.value = this.musicLevel;
           this.musicGain.connect(this.musicFilter);
@@ -721,6 +871,104 @@
       return buffer;
     }
 
+    getWindBuffer() {
+      if (this.windBuffer || !this.ctx) return this.windBuffer;
+      const sampleRate = this.ctx.sampleRate;
+      const duration = 3.0;
+      const length = Math.max(1, Math.floor(sampleRate * duration));
+      const buffer = this.ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+
+      let b0 = 0, b1 = 0, b2 = 0, low = 0, gustMod = 0;
+      const modK = 1 - Math.exp(-2 * Math.PI * 3.8 / (sampleRate || 44100));
+      let peak = 0;
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.950 * b2 + white * 0.048;
+        const pink = b0 + b1 + b2 + white * 0.14;
+        low += 0.045 * (white - low);
+        gustMod += modK * ((Math.random() * 2 - 1) - gustMod);
+        const swell = 0.6 + 0.75 * Math.abs(gustMod);
+        const shaped = Math.tanh((pink * 1.15 + low * 1.65) * swell * 1.6);
+        data[i] = shaped;
+        const abs = Math.abs(shaped);
+        if (abs > peak) peak = abs;
+      }
+
+      const norm = peak > 0 ? 0.95 / peak : 1;
+      const fade = Math.min(Math.floor(length * 0.1), Math.floor(sampleRate * 0.06));
+      for (let i = 0; i < length; i += 1) data[i] *= norm;
+      for (let i = 0; i < fade; i += 1) {
+        const t = i / fade;
+        const tailIdx = length - fade + i;
+        const mixed = data[tailIdx] * (1 - t) + data[i] * t;
+        data[i] = mixed;
+        data[tailIdx] = data[tailIdx] * t + data[i] * (1 - t);
+      }
+      this.windBuffer = buffer;
+      return buffer;
+    }
+
+    getThunderBuffer() {
+      if (this.thunderBuffer || !this.ctx) return this.thunderBuffer;
+      const sampleRate = this.ctx.sampleRate;
+      const duration = 4.0;
+      const length = Math.max(1, Math.floor(sampleRate * duration));
+      const buffer = this.ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+
+      let brown = 0;
+      let b0 = 0, b1 = 0, b2 = 0;
+      let roll = 0, roll2 = 0;
+      const rollK1 = 1 - Math.exp(-2 * Math.PI * 6 / rateHz(sampleRate));
+      const rollK2 = 1 - Math.exp(-2 * Math.PI * 1.4 / rateHz(sampleRate));
+      const bpF = 2 * Math.sin(Math.PI * Math.min(340, sampleRate * 0.25) / sampleRate);
+      const bpQInv = 1 / 1.1;
+      let bpLow = 0, bpBand = 0;
+      let peak = 0;
+
+      function rateHz(sr) { return sr || 44100; }
+
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1;
+        brown = brown * 0.992 + white * 0.085;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.950 * b2 + white * 0.048;
+        const pink = (b0 + b1 + b2 + white * 0.12) * 0.52;
+
+        // 160–550 Hz turbulent thunder body
+        bpLow += bpF * bpBand;
+        const bpHigh = white - bpLow - bpBand * bpQInv;
+        bpBand += bpF * bpHigh;
+
+        // Natural 4–9 Hz rolling thunder surges
+        roll += rollK1 * ((Math.random() * 2 - 1) - roll);
+        roll2 += rollK2 * ((Math.random() * 2 - 1) - roll2);
+        const surge = 0.65 + 0.55 * Math.abs(roll * 1.8) + 0.45 * Math.abs(roll2 * 2.2);
+
+        const raw = (brown * 2.1 + pink * 0.85 + bpBand * 1.05) * surge;
+        const shaped = Math.tanh(raw * 1.9);
+        data[i] = shaped;
+        const abs = Math.abs(shaped);
+        if (abs > peak) peak = abs;
+      }
+
+      const norm = peak > 0 ? 0.96 / peak : 1;
+      const fade = Math.min(Math.floor(length * 0.08), Math.floor(sampleRate * 0.08));
+      for (let i = 0; i < length; i += 1) data[i] *= norm;
+      for (let i = 0; i < fade; i += 1) {
+        const t = i / fade;
+        const tailIdx = length - fade + i;
+        data[i] = data[tailIdx] * (1 - t) + data[i] * t;
+        data[tailIdx] = data[tailIdx] * t + data[i] * (1 - t);
+      }
+      this.thunderBuffer = buffer;
+      return buffer;
+    }
+
     registerWeatherVoice(nodes, sources, masterGain) {
       const voice = {
         nodes,
@@ -754,54 +1002,103 @@
 
     playWindGust() {
       if (!this.ctx || !this.field?.outdoor || this.muted) return null;
-      const buffer = this.getRainBuffer();
+      const buffer = this.getWindBuffer() || this.getRainBuffer();
       if (!buffer) return null;
       const now = this.ctx.currentTime;
-      const duration = 2.6 + Math.random() * 1.4;
-      const peakFreq = 820 + Math.random() * 300;
-      const peakGain = 0.055 + Math.random() * 0.02;
+      const duration = 2.8 + Math.random() * 1.4;
+      const peakFreq = 560 + Math.random() * 280;
+      const howlGainPeak = 1.05 + Math.random() * 0.30;
+      const galeGainPeak = 0.75 + Math.random() * 0.22;
+      const lowGainPeak = 0.85 + Math.random() * 0.22;
       const dir = Math.random() < 0.5 ? -1 : 1;
 
-      const src = this.ctx.createBufferSource();
-      const filter = this.ctx.createBiquadFilter();
-      const gain = this.ctx.createGain();
+      const gustMaster = this.ctx.createGain();
+      gustMaster.gain.setValueAtTime(1, now);
       const panner = this.ctx.createStereoPanner?.() || null;
-
-      src.buffer = buffer;
-      src.loop = true;
-      src.playbackRate.value = 0.85 + Math.random() * 0.3;
-      filter.type = "bandpass";
-      filter.Q.value = 3.2;
-      filter.frequency.setValueAtTime(260, now);
-      filter.frequency.exponentialRampToValueAtTime(peakFreq, now + duration * 0.42);
-      filter.frequency.exponentialRampToValueAtTime(210, now + duration);
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peakGain, now + duration * 0.36);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-      const nodes = [src, filter, gain];
-      src.connect(filter);
-      filter.connect(gain);
+      const nodes = [gustMaster];
       if (panner) {
-        panner.pan.setValueAtTime(dir * 0.78, now);
-        panner.pan.linearRampToValueAtTime(-dir * 0.78, now + duration);
-        gain.connect(panner);
+        panner.pan.setValueAtTime(dir * 0.85, now);
+        panner.pan.linearRampToValueAtTime(-dir * 0.85, now + duration);
+        gustMaster.connect(panner);
         panner.connect(this.field.outdoor);
         nodes.push(panner);
       } else {
-        gain.connect(this.field.outdoor);
+        gustMaster.connect(this.field.outdoor);
       }
 
-      const voice = this.registerWeatherVoice(nodes, [src], gain);
+      // 1. 狂风呼啸嚎叫层
+      const src = this.ctx.createBufferSource();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      src.buffer = buffer;
+      src.loop = true;
+      src.playbackRate.value = 0.86 + Math.random() * 0.28;
+      filter.type = "bandpass";
+      filter.Q.value = 2.6;
+      filter.frequency.setValueAtTime(220, now);
+      filter.frequency.exponentialRampToValueAtTime(peakFreq, now + duration * 0.40);
+      filter.frequency.exponentialRampToValueAtTime(180, now + duration);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(howlGainPeak, now + duration * 0.34);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(gustMaster);
+      nodes.push(src, filter, gain);
+
+      // 2. 疾风气浪咆哮层
+      const galeSrc = this.ctx.createBufferSource();
+      const galeFilter = this.ctx.createBiquadFilter();
+      const galeGain = this.ctx.createGain();
+      galeSrc.buffer = buffer;
+      galeSrc.loop = true;
+      galeSrc.playbackRate.value = 0.94 + Math.random() * 0.24;
+      galeFilter.type = "bandpass";
+      galeFilter.Q.value = 0.9;
+      galeFilter.frequency.setValueAtTime(450, now);
+      galeFilter.frequency.exponentialRampToValueAtTime(1550, now + duration * 0.38);
+      galeFilter.frequency.exponentialRampToValueAtTime(320, now + duration);
+      galeGain.gain.setValueAtTime(0.0001, now);
+      galeGain.gain.linearRampToValueAtTime(galeGainPeak, now + duration * 0.35);
+      galeGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      galeSrc.connect(galeFilter);
+      galeFilter.connect(galeGain);
+      galeGain.connect(gustMaster);
+      nodes.push(galeSrc, galeFilter, galeGain);
+
+      // 3. 低频风压轰鸣层（置于 sources 末尾以统一触发 cleanup）
+      const lowSrc = this.ctx.createBufferSource();
+      const lowFilter = this.ctx.createBiquadFilter();
+      const lowGain = this.ctx.createGain();
+      lowSrc.buffer = buffer;
+      lowSrc.loop = true;
+      lowSrc.playbackRate.value = 0.65 + Math.random() * 0.2;
+      lowFilter.type = "lowpass";
+      lowFilter.frequency.setValueAtTime(140, now);
+      lowFilter.frequency.exponentialRampToValueAtTime(420, now + duration * 0.38);
+      lowFilter.frequency.exponentialRampToValueAtTime(110, now + duration);
+      lowGain.gain.setValueAtTime(0.0001, now);
+      lowGain.gain.linearRampToValueAtTime(lowGainPeak, now + duration * 0.36);
+      lowGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      lowSrc.connect(lowFilter);
+      lowFilter.connect(lowGain);
+      lowGain.connect(gustMaster);
+      nodes.push(lowSrc, lowFilter, lowGain);
+
+      const voice = this.registerWeatherVoice(nodes, [src, galeSrc, lowSrc], gustMaster);
       src.start(now, Math.random() * 2);
+      galeSrc.start(now, Math.random() * 2);
+      lowSrc.start(now, Math.random() * 2);
       src.stop(now + duration + 0.04);
+      galeSrc.stop(now + duration + 0.04);
+      lowSrc.stop(now + duration + 0.04);
       return voice;
     }
 
     playThunder({ near = false, pan = 0 } = {}) {
       if (!this.ctx || !this.field?.outdoor || this.muted || !this.noiseBuffer) return null;
       const now = this.ctx.currentTime;
+      const thunderBuf = this.getThunderBuffer() || this.noiseBuffer;
       const masterGain = this.ctx.createGain();
       masterGain.gain.setValueAtTime(1, now);
       const panner = this.ctx.createStereoPanner?.() || null;
@@ -817,51 +1114,80 @@
         masterGain.connect(this.field.outdoor);
       }
 
+      // 1. 闪电劈裂炸响层（近雷炸耳撕裂，远雷高空闷裂）
+      const crackSrc = this.ctx.createBufferSource();
+      const crackFilter = this.ctx.createBiquadFilter();
+      const crackGain = this.ctx.createGain();
+      const crackDur = near ? 0.42 : 0.38;
+      crackSrc.buffer = thunderBuf;
+      crackSrc.loop = true;
+      crackFilter.type = "bandpass";
+      crackFilter.Q.value = near ? 0.9 : 1.0;
+      crackFilter.frequency.setValueAtTime(near ? 2600 : 1150, now);
+      crackFilter.frequency.exponentialRampToValueAtTime(near ? 750 : 360, now + crackDur - 0.04);
+      crackGain.gain.setValueAtTime(0.001, now);
       if (near) {
-        const crackSrc = this.ctx.createBufferSource();
-        const crackFilter = this.ctx.createBiquadFilter();
-        const crackGain = this.ctx.createGain();
-        crackSrc.buffer = this.noiseBuffer;
-        crackSrc.loop = true;
-        crackFilter.type = "bandpass";
-        crackFilter.Q.value = 1.6;
-        crackFilter.frequency.setValueAtTime(1750, now);
-        crackFilter.frequency.exponentialRampToValueAtTime(420, now + 0.32);
-        crackGain.gain.setValueAtTime(0.001, now);
-        crackGain.gain.linearRampToValueAtTime(0.42, now + 0.015);
-        crackGain.gain.exponentialRampToValueAtTime(0.11, now + 0.07);
-        crackGain.gain.linearRampToValueAtTime(0.28, now + 0.088);
-        crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-        crackSrc.connect(crackFilter);
-        crackFilter.connect(crackGain);
-        crackGain.connect(masterGain);
-        nodes.push(crackSrc, crackFilter, crackGain);
-        sources.push(crackSrc);
-        crackSrc.start(now);
-        crackSrc.stop(now + 0.36);
+        crackGain.gain.linearRampToValueAtTime(1.15, now + 0.01);
+        crackGain.gain.exponentialRampToValueAtTime(0.32, now + 0.065);
+        crackGain.gain.linearRampToValueAtTime(0.85, now + 0.085);
+        crackGain.gain.exponentialRampToValueAtTime(0.001, now + crackDur);
+      } else {
+        crackGain.gain.linearRampToValueAtTime(0.42, now + 0.04);
+        crackGain.gain.exponentialRampToValueAtTime(0.14, now + 0.14);
+        crackGain.gain.exponentialRampToValueAtTime(0.001, now + crackDur);
       }
+      crackSrc.connect(crackFilter);
+      crackFilter.connect(crackGain);
+      crackGain.connect(masterGain);
+      nodes.push(crackSrc, crackFilter, crackGain);
+      sources.push(crackSrc);
+      crackSrc.start(now, Math.random() * 1.5);
+      crackSrc.stop(now + crackDur + 0.03);
 
+      // 2. 低频可听重锤层：triangle 经 240 Hz 低通，让笔记本与音箱都能清晰轰出厚重雷声
+      const subOsc = this.ctx.createOscillator();
+      const subLow = this.ctx.createBiquadFilter();
+      const subGain = this.ctx.createGain();
+      const subDur = near ? 1.5 : 1.9;
+      subOsc.type = "triangle";
+      subOsc.frequency.setValueAtTime(near ? 115 : 88, now);
+      subOsc.frequency.exponentialRampToValueAtTime(near ? 40 : 36, now + subDur);
+      subLow.type = "lowpass";
+      subLow.frequency.setValueAtTime(240, now);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(near ? 0.75 : 0.45, now + (near ? 0.035 : 0.18));
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + subDur);
+      subOsc.connect(subLow);
+      subLow.connect(subGain);
+      subGain.connect(masterGain);
+      nodes.push(subOsc, subLow, subGain);
+      sources.push(subOsc);
+      subOsc.start(now);
+      subOsc.stop(now + subDur + 0.04);
+
+      // 3. 满幅度滚雷主体层（保留在 sources 末尾以触发统一的 voice 释放）
       const rumbleSrc = this.ctx.createBufferSource();
       const rumbleLow = this.ctx.createBiquadFilter();
       const rumbleGain = this.ctx.createGain();
-      const rumbleDur = near ? 3.5 : 3.8;
-      rumbleSrc.buffer = this.noiseBuffer;
+      const rumbleDur = near ? 3.7 : 4.0;
+      rumbleSrc.buffer = thunderBuf;
       rumbleSrc.loop = true;
-      rumbleSrc.playbackRate.value = near ? 0.42 : 0.36;
+      rumbleSrc.playbackRate.value = near ? 0.92 + Math.random() * 0.16 : 0.78 + Math.random() * 0.14;
       rumbleLow.type = "lowpass";
-      rumbleLow.frequency.setValueAtTime(near ? 380 : 220, now);
-      rumbleLow.frequency.exponentialRampToValueAtTime(near ? 56 : 52, now + rumbleDur - 0.25);
+      rumbleLow.frequency.setValueAtTime(near ? 720 : 480, now);
+      rumbleLow.frequency.exponentialRampToValueAtTime(near ? 175 : 140, now + rumbleDur - 0.25);
 
       rumbleGain.gain.setValueAtTime(0.001, now);
       if (near) {
-        rumbleGain.gain.linearRampToValueAtTime(0.78, now + 0.06);
-        rumbleGain.gain.exponentialRampToValueAtTime(0.26, now + 0.52);
-        rumbleGain.gain.linearRampToValueAtTime(0.42, now + 0.85);
+        rumbleGain.gain.linearRampToValueAtTime(1.45, now + 0.03);
+        rumbleGain.gain.exponentialRampToValueAtTime(0.68, now + 0.45);
+        rumbleGain.gain.linearRampToValueAtTime(1.05, now + 0.85);
+        rumbleGain.gain.linearRampToValueAtTime(0.55, now + 1.65);
         rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + rumbleDur);
       } else {
-        rumbleGain.gain.linearRampToValueAtTime(0.48, now + 0.35);
-        rumbleGain.gain.linearRampToValueAtTime(0.30, now + 1.4);
-        rumbleGain.gain.linearRampToValueAtTime(0.38, now + 1.9);
+        rumbleGain.gain.linearRampToValueAtTime(0.95, now + 0.28);
+        rumbleGain.gain.linearRampToValueAtTime(0.55, now + 1.15);
+        rumbleGain.gain.linearRampToValueAtTime(0.78, now + 1.75);
         rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + rumbleDur);
       }
       rumbleSrc.connect(rumbleLow);
@@ -869,7 +1195,7 @@
       rumbleGain.connect(masterGain);
       nodes.push(rumbleSrc, rumbleLow, rumbleGain);
       sources.push(rumbleSrc);
-      rumbleSrc.start(now);
+      rumbleSrc.start(now, Math.random() * 1.5);
       rumbleSrc.stop(now + rumbleDur + 0.05);
 
       return this.registerWeatherVoice(nodes, sources, masterGain);
@@ -905,15 +1231,15 @@
           highpass.type = "highpass";
           highpass.frequency.value = storm ? 240 : 320;
           filter.type = "lowpass";
-          filter.frequency.value = storm ? 3800 : 2400;
-          lfoGain.gain.value = storm ? 0.105 : 0.032;
+          filter.frequency.value = storm ? 3600 : 2700;
+          lfoGain.gain.value = storm ? 0.145 : 0.072;
           fadeGain.gain.value = 0;
           fadeGain.gain.setTargetAtTime(1, now, 0.3);
 
           lfo.type = "sine";
           lfo.frequency.value = storm ? 0.19 : 0.11;
-          lfoFreq.gain.value = storm ? 1100 : 550;
-          lfoAmp.gain.value = storm ? 0.025 : 0.008;
+          lfoFreq.gain.value = storm ? 1200 : 600;
+          lfoAmp.gain.value = storm ? 0.034 : 0.018;
 
           lfo.connect(lfoFreq);
           lfoFreq.connect(filter.frequency);
@@ -943,11 +1269,12 @@
       }
     }
 
-    update({ phase, day, combat, weather="clear" }) {
+    update({ phase, day, combat, bossCombat = false, weather="clear" }) {
       this.updateWeather(weather);
       if (!this.started) return;
       let scene;
-      if (combat) scene = "combat";
+      if (bossCombat) scene = "boss";
+      else if (combat) scene = "combat";
       else if (phase === "cave") scene=this.caveTrack || "cave1";
       else if (phase === "night") scene = "night";
       else if (phase === "dawn") scene = "dawn";
@@ -1044,12 +1371,16 @@
 
     scheduleStep(track, step, when, stepDuration) {
       if(track.steps) {
-        const beat=step%track.beats;
-        if(this.drumGain && step<track.length-track.beats) {
-          if(beat===0 || (beat===track.beats-2 && step%(2*track.beats)>=track.beats))
-            this.kick(when,beat===0 ? .125 : .073);
-          if(beat===track.beats/2) this.snare(when,.062);
-          if(beat%2===1) this.hat(when,.023);
+        if (track.drums === "boss_epic") {
+          this.drums("boss_epic", step, when, stepDuration);
+        } else {
+          const beat=step%track.beats;
+          if(this.drumGain && step<track.length-track.beats) {
+            if(beat===0 || (beat===track.beats-2 && step%(2*track.beats)>=track.beats))
+              this.kick(when,beat===0 ? .125 : .073);
+            if(beat===track.beats/2) this.snare(when,.062);
+            if(beat%2===1) this.hat(when,.023);
+          }
         }
         for(const {timbre,pitch,length,volume,pan,role} of track.steps[step]) {
           this.instrumentNote(midi(pitch),when,length*stepDuration,timbre,volume,pan,role);
@@ -1147,7 +1478,17 @@
 
     // Route a note's role to the matching instrument implementation.
     instrumentNote(frequency, when, duration, track, volume, pan, role) {
-      if (track.instrument === "strings") {
+      if (track.instrument === "boss_brass") {
+        this.bossBrassNote(frequency, when, duration, volume, pan, role);
+      } else if (track.instrument === "boss_riff") {
+        this.bossRiffNote(frequency, when, duration, volume, pan, role);
+      } else if (track.instrument === "boss_choir") {
+        this.bossChoirNote(frequency, when, duration, volume, pan, role);
+      } else if (track.instrument === "boss_strings") {
+        this.bossStringNote(frequency, when, duration, volume, pan, role);
+      } else if (track.instrument === "boss_bell") {
+        this.bossBellNote(frequency, when, duration, volume, pan);
+      } else if (track.instrument === "strings") {
         this.stringNote(frequency, when, duration, volume, pan, role);
       } else if (track.instrument === "piano") {
         this.pianoNote(frequency, when, duration, volume, pan, role);
@@ -1160,6 +1501,221 @@
           pan,
           fat: role === "pad",
         });
+      }
+    }
+
+    bossBrassNote(frequency, when, duration, volume, pan, role) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx || !this.musicGain) return;
+      const dur = Math.max(0.06, duration);
+      const output = this.createVoiceNode(audioVoice, "createGain");
+      const filter = this.createVoiceNode(audioVoice, "createBiquadFilter");
+      filter.type = "lowpass";
+      filter.Q.value = 1.6;
+      const peakAt = when + Math.min(0.035, dur * 0.45);
+      filter.frequency.setValueAtTime(950, when);
+      filter.frequency.exponentialRampToValueAtTime(4600, peakAt);
+      filter.frequency.exponentialRampToValueAtTime(2100, when + dur);
+      const panner = typeof this.ctx.createStereoPanner === "function"
+        ? this.createVoiceNode(audioVoice, "createStereoPanner")
+        : null;
+      output.gain.setValueAtTime(0.0001, when);
+      output.gain.linearRampToValueAtTime(volume, when + 0.014);
+      output.gain.setValueAtTime(volume * 0.88, when + Math.min(0.05, dur * 0.4));
+      output.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      filter.connect(output);
+      if (panner) {
+        panner.pan.value = pan;
+        output.connect(panner);
+        panner.connect(this.musicGain);
+      } else {
+        output.connect(this.musicGain);
+      }
+      const voices = [
+        { type: "sawtooth", ratio: 1, detune: -7, level: 0.42 },
+        { type: "sawtooth", ratio: 1, detune: 7, level: 0.42 },
+        { type: "triangle", ratio: 0.5, detune: 0, level: role === "lead" ? 0.3 : 0.18 },
+      ];
+      for (const v of voices) {
+        const osc = this.createVoiceNode(audioVoice, "createOscillator");
+        const g = this.createVoiceNode(audioVoice, "createGain");
+        osc.type = v.type;
+        osc.frequency.setValueAtTime(frequency * v.ratio, when);
+        if (v.detune) osc.detune.setValueAtTime(v.detune, when);
+        g.gain.value = v.level;
+        osc.connect(g);
+        g.connect(filter);
+        osc.start(when);
+        osc.stop(when + dur + 0.03);
+      }
+    }
+
+    bossRiffNote(frequency, when, duration, volume, pan, role) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx || !this.musicGain) return;
+      const dur = Math.max(0.05, duration);
+      const output = this.createVoiceNode(audioVoice, "createGain");
+      const filter = this.createVoiceNode(audioVoice, "createBiquadFilter");
+      filter.type = "lowpass";
+      filter.Q.value = role === "bass" ? 2.4 : 3.2;
+      filter.frequency.setValueAtTime(role === "bass" ? 1750 : 3800, when);
+      filter.frequency.exponentialRampToValueAtTime(role === "bass" ? 320 : 880, when + Math.min(0.14, dur));
+      const panner = typeof this.ctx.createStereoPanner === "function"
+        ? this.createVoiceNode(audioVoice, "createStereoPanner")
+        : null;
+      output.gain.setValueAtTime(0.0001, when);
+      output.gain.linearRampToValueAtTime(volume, when + 0.005);
+      output.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      filter.connect(output);
+      if (panner) {
+        panner.pan.value = pan;
+        output.connect(panner);
+        panner.connect(this.musicGain);
+      } else {
+        output.connect(this.musicGain);
+      }
+      const voices = role === "bass"
+        ? [
+          { type: "sawtooth", detune: -4, level: 0.48 },
+          { type: "sine", detune: 0, level: 0.55 },
+        ]
+        : [
+          { type: "sawtooth", detune: -5, level: 0.6 },
+          { type: "square", detune: 5, level: 0.32 },
+        ];
+      for (const v of voices) {
+        const osc = this.createVoiceNode(audioVoice, "createOscillator");
+        const g = this.createVoiceNode(audioVoice, "createGain");
+        osc.type = v.type;
+        osc.frequency.setValueAtTime(frequency, when);
+        if (v.detune) osc.detune.setValueAtTime(v.detune, when);
+        g.gain.value = v.level;
+        osc.connect(g);
+        g.connect(filter);
+        osc.start(when);
+        osc.stop(when + dur + 0.025);
+      }
+    }
+
+    bossChoirNote(frequency, when, duration, volume, pan, role) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx || !this.musicGain) return;
+      const dur = Math.max(0.12, duration);
+      const output = this.createVoiceNode(audioVoice, "createGain");
+      const filter = this.createVoiceNode(audioVoice, "createBiquadFilter");
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(1750, when);
+      filter.Q.value = 0.85;
+      const panner = typeof this.ctx.createStereoPanner === "function"
+        ? this.createVoiceNode(audioVoice, "createStereoPanner")
+        : null;
+      output.gain.setValueAtTime(0.0001, when);
+      output.gain.linearRampToValueAtTime(volume, when + 0.11);
+      output.gain.setValueAtTime(volume * 0.9, when + Math.max(0.12, dur * 0.72));
+      output.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      filter.connect(output);
+      if (panner) {
+        panner.pan.value = pan;
+        output.connect(panner);
+        panner.connect(this.musicGain);
+      } else {
+        output.connect(this.musicGain);
+      }
+      const voices = [
+        { type: "triangle", detune: -9, level: 0.44 },
+        { type: "triangle", detune: 9, level: 0.44 },
+        { type: "sawtooth", detune: 0, level: role === "pad" ? 0.18 : 0.12 },
+      ];
+      for (const v of voices) {
+        const osc = this.createVoiceNode(audioVoice, "createOscillator");
+        const g = this.createVoiceNode(audioVoice, "createGain");
+        osc.type = v.type;
+        osc.frequency.setValueAtTime(frequency, when);
+        osc.detune.setValueAtTime(v.detune, when);
+        g.gain.value = v.level;
+        osc.connect(g);
+        g.connect(filter);
+        osc.start(when);
+        osc.stop(when + dur + 0.04);
+      }
+    }
+
+    bossStringNote(frequency, when, duration, volume, pan, role) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx || !this.musicGain) return;
+      const dur = Math.max(0.05, duration);
+      const output = this.createVoiceNode(audioVoice, "createGain");
+      const filter = this.createVoiceNode(audioVoice, "createBiquadFilter");
+      filter.type = "lowpass";
+      filter.Q.value = 1.2;
+      filter.frequency.setValueAtTime(role === "ostinato" ? 3800 : 4200, when);
+      filter.frequency.exponentialRampToValueAtTime(role === "ostinato" ? 2000 : 2200, when + dur);
+      const panner = typeof this.ctx.createStereoPanner === "function"
+        ? this.createVoiceNode(audioVoice, "createStereoPanner")
+        : null;
+      output.gain.setValueAtTime(0.0001, when);
+      output.gain.linearRampToValueAtTime(volume, when + 0.008);
+      output.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      filter.connect(output);
+      if (panner) {
+        panner.pan.value = pan;
+        output.connect(panner);
+        panner.connect(this.musicGain);
+      } else {
+        output.connect(this.musicGain);
+      }
+      const voices = [
+        { type: "sawtooth", detune: -6, level: 0.5 },
+        { type: "sawtooth", detune: 6, level: 0.5 },
+      ];
+      for (const v of voices) {
+        const osc = this.createVoiceNode(audioVoice, "createOscillator");
+        const g = this.createVoiceNode(audioVoice, "createGain");
+        osc.type = v.type;
+        osc.frequency.setValueAtTime(frequency, when);
+        osc.detune.setValueAtTime(v.detune, when);
+        g.gain.value = v.level;
+        osc.connect(g);
+        g.connect(filter);
+        osc.start(when);
+        osc.stop(when + dur + 0.03);
+      }
+    }
+
+    bossBellNote(frequency, when, duration, volume, pan) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx || !this.musicGain) return;
+      const dur = Math.max(0.25, duration);
+      const output = this.createVoiceNode(audioVoice, "createGain");
+      const panner = typeof this.ctx.createStereoPanner === "function"
+        ? this.createVoiceNode(audioVoice, "createStereoPanner")
+        : null;
+      output.gain.setValueAtTime(0.0001, when);
+      output.gain.linearRampToValueAtTime(volume, when + 0.006);
+      output.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      if (panner) {
+        panner.pan.value = pan;
+        output.connect(panner);
+        panner.connect(this.musicGain);
+      } else {
+        output.connect(this.musicGain);
+      }
+      const partials = [
+        { ratio: 1.0, level: 0.58, tail: 1.0 },
+        { ratio: 2.0, level: 0.28, tail: 0.72 },
+        { ratio: 2.76, level: 0.16, tail: 0.52 },
+      ];
+      for (const p of partials) {
+        const osc = this.createVoiceNode(audioVoice, "createOscillator");
+        const g = this.createVoiceNode(audioVoice, "createGain");
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(frequency * p.ratio, when);
+        g.gain.setValueAtTime(p.level, when);
+        g.gain.exponentialRampToValueAtTime(0.0001, when + dur * p.tail);
+        osc.connect(g);
+        g.connect(output);
+        osc.start(when);
+        osc.stop(when + dur + 0.03);
       }
     }
 
@@ -1357,11 +1913,87 @@
         if (step % 8 === 4) this.snare(when, 0.16);
         if (step % 2 === 1) this.hat(when, 0.045);
         if (step === 14 || step === 30) this.tom(when);
+      } else if (kind === "boss_epic") {
+        const barStep = step % 16;
+        const bar = Math.floor(step / 16);
+        const section = Math.floor(bar / 4);
+        // Punchy double-kick patterns intensifying in chorus & climax
+        const kickMain = section >= 2
+          ? [0, 2, 3, 6, 8, 10, 11, 14]
+          : [0, 3, 6, 8, 10, 14];
+        if (kickMain.includes(barStep)) {
+          this.bossKick(when, barStep === 0 || barStep === 8 ? 0.42 : 0.31);
+        }
+        // Heavy backbeat snare + syncopated accents + 4-bar fill rolls
+        if (barStep === 4 || barStep === 12) {
+          this.snare(when, 0.34);
+        } else if ((bar % 2 === 1 && barStep === 15) || (section >= 2 && barStep === 7)) {
+          this.snare(when, 0.22);
+        }
+        if (bar % 4 === 3 && barStep >= 12) {
+          const fillAmp = 0.22 + (barStep - 12) * 0.035 + (bar === 15 ? 0.04 : 0);
+          this.snare(when, fillAmp);
+        }
+        // 16th-note dynamic hi-hat groove
+        const hatAmp = barStep % 4 === 0 ? 0.1 : (barStep % 2 === 0 ? 0.072 : 0.046);
+        this.hat(when, hatAmp * (section >= 2 ? 1.15 : 1));
+        // Section entry metallic crashes + chorus emphasis
+        if (step % 64 === 0 || (barStep === 0 && (bar === 10 || bar === 13))) {
+          this.crash(when, 0.22);
+        }
+        // Tuned timpani following the exact D-minor / Neapolitan Eb chord roots
+        const timpaniRoots = [
+          73.4, 58.3, 65.4, 55.0,
+          73.4, 58.3, 49.0, 55.0,
+          58.3, 65.4, 73.4, 87.3,
+          49.0, 77.8, 55.0, 55.0,
+        ];
+        if (barStep === 0 && (bar % 2 === 0 || section >= 2)) {
+          this.timpani(when, timpaniRoots[bar], 0.34);
+        }
+        if (bar % 4 === 3 && barStep >= 12) {
+          const fillFreqs = [98.0, 87.3, 73.4, bar === 15 ? 110.0 : 55.0];
+          this.timpani(when, fillFreqs[barStep - 12], 0.28 + (barStep - 12) * 0.025);
+        }
+        if (step === 255) this.crash(when, 0.18);
+      } else if (kind === "boss") {
+        if (step % 2 === 0) this.kick(when, step % 4 === 0 ? 0.27 : 0.18);
+        if (step % 4 === 2) this.snare(when, 0.21);
+        this.hat(when, step % 2 === 0 ? 0.045 : 0.07);
+        if (step % 8 === 6 || step === 15 || step === 31) this.tom(when);
       } else if (kind === "night") {
         if (step === 0 || step === 16) this.softPulse(when, stepDuration * 7);
         if (step === 4 || step === 20) this.bell(when, midi(88), 0.045);
         if (step === 12 || step === 28) this.bell(when, midi(91), 0.03);
       }
+    }
+
+    bossKick(when, volume) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx) return;
+      const body = this.createVoiceNode(audioVoice, "createOscillator");
+      const gain = this.createVoiceNode(audioVoice, "createGain");
+      body.type = "sine";
+      body.frequency.setValueAtTime(165, when);
+      body.frequency.exponentialRampToValueAtTime(44, when + 0.11);
+      gain.gain.setValueAtTime(volume, when);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.14);
+      body.connect(gain);
+      gain.connect(this.drumGain || this.master);
+      body.start(when);
+      body.stop(when + 0.15);
+
+      const click = this.createVoiceNode(audioVoice, "createOscillator");
+      const clickGain = this.createVoiceNode(audioVoice, "createGain");
+      click.type = "triangle";
+      click.frequency.setValueAtTime(1250, when);
+      click.frequency.exponentialRampToValueAtTime(190, when + 0.012);
+      clickGain.gain.setValueAtTime(volume * 0.28, when);
+      clickGain.gain.exponentialRampToValueAtTime(0.0001, when + 0.016);
+      click.connect(clickGain);
+      clickGain.connect(this.drumGain || this.master);
+      click.start(when);
+      click.stop(when + 0.02);
     }
 
     kick(when, volume) {
@@ -1444,6 +2076,56 @@
       oscillator.stop(when + 0.14);
     }
 
+    timpani(when, freq, volume) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx) return;
+      const output = this.createVoiceNode(audioVoice, "createGain");
+      output.gain.setValueAtTime(0.0001, when);
+      output.gain.linearRampToValueAtTime(volume, when + 0.01);
+      output.gain.exponentialRampToValueAtTime(0.0001, when + 0.34);
+      output.connect(this.drumGain || this.master);
+
+      const sine = this.createVoiceNode(audioVoice, "createOscillator");
+      sine.type = "sine";
+      sine.frequency.setValueAtTime(freq * 1.38, when);
+      sine.frequency.exponentialRampToValueAtTime(freq, when + 0.09);
+      const sGain = this.createVoiceNode(audioVoice, "createGain");
+      sGain.gain.value = 0.78;
+      sine.connect(sGain);
+      sGain.connect(output);
+      sine.start(when);
+      sine.stop(when + 0.36);
+
+      const tri = this.createVoiceNode(audioVoice, "createOscillator");
+      tri.type = "triangle";
+      tri.frequency.setValueAtTime(freq * 1.5, when);
+      tri.frequency.exponentialRampToValueAtTime(freq * 1.02, when + 0.07);
+      const tGain = this.createVoiceNode(audioVoice, "createGain");
+      tGain.gain.value = 0.28;
+      tri.connect(tGain);
+      tGain.connect(output);
+      tri.start(when);
+      tri.stop(when + 0.28);
+    }
+
+    crash(when, volume) {
+      const audioVoice = { nodes: [], active: 0 };
+      if (!this.ctx || !this.noiseBuffer) return;
+      const src = this.createVoiceNode(audioVoice, "createBufferSource");
+      src.buffer = this.noiseBuffer;
+      const filter = this.createVoiceNode(audioVoice, "createBiquadFilter");
+      filter.type = "highpass";
+      filter.frequency.value = 3800;
+      const gain = this.createVoiceNode(audioVoice, "createGain");
+      gain.gain.setValueAtTime(volume, when);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.42);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.drumGain || this.master);
+      src.start(when);
+      src.stop(when + 0.44);
+    }
+
     softPulse(when, duration) {
       const audioVoice = { nodes: [], active: 0 };
       if (!this.ctx) return;
@@ -1511,7 +2193,7 @@
       return Boolean(this.ctx && !this.muted);
     }
 
-    playFootstep(medium) {
+    playFootstep(medium, wet = false) {
       this.actionSounds["step_"+medium] = (this.actionSounds["step_"+medium] || 0)+1;
       if (!this.ctx || this.muted) return;
       const water = medium === "water", rock = medium === "rock";
@@ -1519,6 +2201,7 @@
         this.playWaterFlow();
         return;
       }
+      if (wet) return;
       this.noiseBurst(this.ctx.currentTime,0.18,rock?0.05:0.04,rock?650:360,"lowpass",0.045);
     }
 
@@ -1578,8 +2261,9 @@
       this.actionTone(420,0.16,"sine",0.12,760);
     }
 
-    playDig() {
+    playDig(target) {
       if (!this.beginAction("dig")) return;
+      if ((target?.kind === "desert" || target?.kind === "desert_sand") && this.field) return this.cue("sandDig", target);
       this.actionTone(92, 0.22, "sine", 0.125, 46);
       this.noiseBurst(this.ctx.currentTime, 0.18, 0.11, 430, "lowpass");
     }
@@ -1601,6 +2285,7 @@
     playChop(target) {
       if (!this.beginAction("chop")) return;
       if (target?.kind==="tree") return this.cue("fell",target);
+      if (target?.kind==="cactus" && this.field) return this.cue("cactusChop",target);
       const now = this.ctx.currentTime;
       for (let hit = 0; hit < 2; hit += 1) {
         const delay = hit * 0.085;

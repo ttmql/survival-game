@@ -10,14 +10,65 @@
       return creativeCategoryFor(item);
     },
 
+    searchCreativeItems(query = "") {
+      const catLabels = { tools: "工具", equipment: "装备", materials: "耗材", fixtures: "杂物" };
+      const ordered = [];
+      for (const cat of ["tools", "equipment", "materials", "fixtures"]) {
+        for (const item of CREATIVE_ITEM_GROUPS[cat] || []) {
+          ordered.push({ item, catLabel: catLabels[cat] });
+        }
+      }
+      const trimmed = String(query || "").trim().toLowerCase();
+      if (!trimmed) return ordered.map((entry) => entry.item);
+      const tokens = trimmed.split(/\s+/).filter(Boolean);
+      const matches = [];
+      for (let i = 0; i < ordered.length; i += 1) {
+        const { item, catLabel } = ordered[i];
+        const nameLower = String(item.name || "").toLowerCase();
+        const idLower = String(item.id || "").toLowerCase();
+        const descLower = String(item.description || "").toLowerCase();
+        const haystack = `${nameLower} ${idLower} ${descLower} ${catLabel}`;
+        if (!tokens.every((t) => haystack.includes(t))) continue;
+        let rank = 4;
+        if (nameLower === trimmed) rank = 0;
+        else if (nameLower.startsWith(trimmed)) rank = 1;
+        else if (nameLower.includes(trimmed)) rank = 2;
+        else if (idLower.includes(trimmed)) rank = 3;
+        matches.push({ item, rank, index: i });
+      }
+      matches.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+      return matches.map((entry) => entry.item);
+    },
+
     renderCreativeCatalogue() {
       if (!this.creativeItemGrid || !this.creativeCategories) return;
       const picked = this.inventory.itemDefinition(this.creativePick);
-      document.getElementById("creativeSelectionHint").textContent = picked
-        ? "已选择「" + picked.name + "」，点击装备栏放入。"
-        : "选择物品，再点击下方装备栏放入。";
+      const isSearch = this.creativeCategory === "search";
+      const query = String(this.creativeSearchQuery || "");
+      const hasQuery = Boolean(query.trim());
+      const items = isSearch
+        ? this.searchCreativeItems(query)
+        : (CREATIVE_ITEM_GROUPS[this.creativeCategory] || []);
+
+      const hint = document.getElementById("creativeSelectionHint");
+      if (hint) {
+        if (picked) hint.textContent = "已选择「" + picked.name + "」，点击装备栏放入。";
+        else if (isSearch) hint.textContent = hasQuery ? "搜索结果共 " + items.length + " 件，点击选择后再点击装备栏放入。" : "输入关键字即可跨分类检索全部 " + items.length + " 件物品。";
+        else hint.textContent = "选择物品，再点击下方装备栏放入。";
+      }
+
+      if (this.creativeSearchBar) this.creativeSearchBar.classList.toggle("is-active", isSearch);
+      if (this.creativeSearchInput && this.creativeSearchInput.value !== query) {
+        this.creativeSearchInput.value = query;
+      }
+      if (this.creativeSearchClear) this.creativeSearchClear.hidden = !query.length;
+      if (this.creativeSearchCount) {
+        this.creativeSearchCount.hidden = !isSearch;
+        this.creativeSearchCount.textContent = hasQuery ? ("找到 " + items.length + " 件") : ("共 " + items.length + " 件");
+      }
+
       this.creativeCategories.replaceChildren();
-      for (const [id, name] of [["tools", "工具"], ["equipment", "装备"], ["materials", "耗材"], ["fixtures", "杂物"]]) {
+      for (const [id, name] of [["tools", "工具"], ["equipment", "装备"], ["materials", "耗材"], ["fixtures", "杂物"], ["search", "搜索"]]) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "exit-button";
@@ -26,12 +77,25 @@
         button.setAttribute("aria-pressed", String(this.creativeCategory === id));
         button.addEventListener("click", () => {
           this.creativeCategory = id;
+          if (id !== "search") {
+            this.creativeSearchQuery = "";
+            if (this.creativeSearchInput) this.creativeSearchInput.value = "";
+          }
           this.renderCreativeCatalogue();
+          if (id === "search") this.creativeSearchInput?.focus?.();
         });
         this.creativeCategories.appendChild(button);
       }
+
       this.creativeItemGrid.replaceChildren();
-      for (const item of CREATIVE_ITEM_GROUPS[this.creativeCategory] || []) {
+      if (isSearch && items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "creative-empty-state";
+        empty.textContent = "未找到匹配「" + query.trim() + "」的物品，请尝试更换关键字或点击 × 清空。";
+        this.creativeItemGrid.appendChild(empty);
+        return;
+      }
+      for (const item of items) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "inv-slot creative-item";
@@ -363,6 +427,25 @@
         return;
       }
       if (this.isCreative()) {
+        if (area === "accessories") {
+          const picked = this.creativePick ? this.inventory.itemDefinition(this.creativePick) : null;
+          if (picked?.passive) {
+            if (!this.inventory.accessories.some((s, idx) => idx !== index && s?.itemId === picked.id)) {
+              this.inventory.setSlot(area, index, {
+                itemId: picked.id,
+                count: 1,
+                ...(picked.maxDurability > 0 ? { durability: picked.maxDurability } : {}),
+              });
+              this.renderInventory();
+              this.syncHeldStats();
+              return;
+            }
+          }
+          if (this.inventory.getSlot(area, index)?.itemId === "illusion_necklace") {
+            this.openIllusionPanel();
+          }
+          return;
+        }
         if (area !== "equipment") return;
         if (this.creativePick) {
           const item = this.inventory.itemDefinition(this.creativePick);
@@ -387,6 +470,10 @@
       this.hideItemDetails();
       this.lastSlotClick = null;
       const to = { area, index }, from = this.swapSelection;
+      if (area === "accessories" && !from && this.inventory.getSlot(area, index)?.itemId === "illusion_necklace") {
+        this.openIllusionPanel();
+        return;
+      }
       if (from && (from.area === "accessories" || area === "accessories")) {
         if ((from.area !== area || from.index !== index) && !this.inventory.swap(from, to)) {
           this.showToast("首饰栏仅接受被动装备，同款限一件");
@@ -441,6 +528,91 @@
         button.setAttribute("aria-pressed", String(button.dataset.spell === this.summoner.selection));
         button.disabled = locked;
       }
+    },
+
+    openIllusionPanel() {
+      if (this.paused || this.isDead || !this.passiveSlot("illusion")) return false;
+      const opened = this.openGamePanel("illusion") || this.illusionOpen;
+      if (opened) this.renderIllusionPanel();
+      return Boolean(opened);
+    },
+
+    renderIllusionPanel() {
+      if (!this.illusionChoices) return;
+      const necklace = this.passiveSlot("illusion");
+      const current = this.playerDisguise && Wilds._game?.MOB_TYPES?.[this.playerDisguise] ? this.playerDisguise : "player";
+      const currentName = current === "player" ? "玩家本尊" : Wilds._game.MOB_TYPES[current].name;
+      const lifeText = !necklace ? "未佩戴"
+        : this.isCreative() ? "∞"
+        : `${Math.ceil(necklace.durability ?? Wilds.ITEMS[necklace.itemId].maxDurability)}/${Wilds.ITEMS[necklace.itemId].maxDurability}秒`;
+      if (this.illusionStatus) {
+        this.illusionStatus.textContent = `当前外形：${currentName} · 耐久 ${lifeText} · 仅继承外观建模，不继承属性与攻击方式`;
+      }
+      const unequipBtn = document.getElementById("unequipIllusion");
+      if (unequipBtn) unequipBtn.hidden = this.isCreative();
+
+      const choices = [{ id: "player", name: "玩家本尊", kind: "本尊" }];
+      for (const [id, def] of Object.entries(Wilds._game?.MOB_TYPES || {})) {
+        choices.push({ id, name: def.name, kind: def.monster ? "怪物" : "动物" });
+      }
+      this.illusionChoices.replaceChildren();
+      for (const entry of choices) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "illusion-choice" + (entry.id === current ? " is-active" : "");
+        button.dataset.disguise = entry.id;
+        button.setAttribute("aria-pressed", String(entry.id === current));
+        const label = document.createElement("strong");
+        label.textContent = entry.name;
+        const kind = document.createElement("span");
+        kind.className = "illusion-choice-kind";
+        kind.textContent = entry.kind;
+        button.append(label, kind);
+        this.illusionChoices.appendChild(button);
+      }
+    },
+
+    selectDisguise(type) {
+      if (!this.passiveSlot("illusion")) {
+        this.showToast("请先将【幻觉项链】佩戴到首饰栏");
+        return false;
+      }
+      if (type === "player") {
+        this.playerDisguise = null;
+        this.audio?.cue?.("confirm");
+        this.showToast("已恢复玩家本尊外形", 1400);
+        this.renderIllusionPanel();
+        return true;
+      }
+      const def = Wilds._game?.MOB_TYPES?.[type];
+      if (!def) return false;
+      this.playerDisguise = type;
+      this.audio?.cue?.("confirm");
+      this.showToast(`已幻化为【${def.name}】外形（仅继承外观建模）`, 1600);
+      this.renderIllusionPanel();
+      return true;
+    },
+
+    unequipIllusionNecklace() {
+      const accessories = this.inventory?.accessories;
+      if (!accessories) return false;
+      const accIndex = accessories.findIndex(s => s?.itemId === "illusion_necklace");
+      if (accIndex < 0) return false;
+      const backpack = this.inventory.backpack;
+      const emptyIndex = backpack.findIndex(s => !s);
+      if (emptyIndex < 0) {
+        this.showToast("背包已满，无法卸下");
+        return false;
+      }
+      backpack[emptyIndex] = accessories[accIndex];
+      accessories[accIndex] = null;
+      this.playerDisguise = null;
+      this.closeGamePanel("illusion");
+      this.syncAccessories();
+      this.renderInventory();
+      this.syncHeldStats();
+      this.showToast("已卸下【幻觉项链】并恢复本尊外形", 1400);
+      return true;
     },
 
     sortBackpack() {
@@ -555,11 +727,19 @@
       const item = this.inventory.itemDefinition(stack.itemId);
       if (!item || !item.edible) return;
 
-      if (this.player.manureDietHours > 0 && item.id !== "animal_manure") {
+      if (this.player.manureDietHours > 0 && item.id !== "animal_manure" && !item.edible.clearNegative) {
         this.showToast("异食状态：现在只能食用动物粪便");
         return;
       }
-      this.audio?.cue?.("eat");
+      if (item.id === "cactus_juice") {
+        this.audio?.cue?.("drinkPotion");
+        this.spawnDesertVfx?.("cactus_drink", this.player.x, this.player.y);
+      } else {
+        this.audio?.cue?.("eat");
+      }
+      if (item.id === "camel_hump") {
+        this.spawnDesertVfx?.("satiety_shield", this.player.x, this.player.y);
+      }
       const edible = item.edible;
       if (edible.manureDietHours) this.player.manureDietHours = edible.manureDietHours;
       stack.count -= 1;
@@ -588,6 +768,8 @@
       let poisoned = false;
       let slowed = false;
       let hallucinated = false;
+      let mushroomHallucinated = false;
+      let clearedNegative = false;
 
       if (edible.poisonChance && Math.random() < edible.poisonChance) {
         if (edible.poisonDamage) {
@@ -603,9 +785,34 @@
         this.player.applyHallucination(edible.hallucinationHours);
         hallucinated = true;
       }
+      if (edible.mushroomHallucinationHours) {
+        this.player.applyMushroomHallucination?.(edible.mushroomHallucinationHours);
+        this.ensureMushroomPhantoms?.();
+        mushroomHallucinated = true;
+      }
+      if (edible.clearNegative) {
+        this.player.clearDebuffs?.();
+        this.hallucinationPhantoms = [];
+        const hasRealAggro = this.mobs?.some((mob) => (mob.monster || (this.isHardcore?.() && !mob.tamed)) && !Wilds._game?.MOB_TYPES?.[mob.type]?.noCombatMusic && !mob.dying && mob.aggro);
+        if (!hasRealAggro) this.combatMusicUntil = 0;
+        clearedNegative = true;
+      }
+      if (edible.speedBoostFactor && edible.speedBoostHours) {
+        this.player.applySpeedBoost?.(edible.speedBoostHours, edible.speedBoostFactor);
+      }
+      if (edible.satietyLockHours) {
+        this.player.applySatietyLock?.(edible.satietyLockHours);
+      }
 
-      if (edible.manureDietHours) {
+      if (clearedNegative) {
+        this.showToast((edible.satiety ? "饱食度 +" + edible.satiety + " · " : "") + "已清除所有负面状态");
+      } else if (edible.manureDietHours) {
         this.showToast("异食状态：未来一天只能食用动物粪便");
+      } else if (edible.satietyLockHours) {
+        this.showToast("饱食度 +" + (edible.satiety || 0) + " · 饱腹保证：未来" + edible.satietyLockHours + "小时不掉饱食度");
+      } else if (edible.speedBoostFactor && edible.speedBoostHours) {
+        this.showToast((edible.healthRestore ? "生命 +" + edible.healthRestore + " · " : "") +
+          "移速提升" + Math.round((edible.speedBoostFactor - 1) * 100) + "%（持续" + edible.speedBoostHours + "小时）");
       } else if (slowed) {
         this.showToast(edible.indigestion ? "消化不良：移动速度降低50%，持续2小时" : "食物中毒：速度大幅降低");
       } else if (poisoned) {
@@ -614,6 +821,11 @@
         this.showToast("食用" + item.name + "：生命 -" + edible.healthDamage);
       } else if (edible.kills) {
         this.showToast("真的可以吃吗…");
+      } else if (mushroomHallucinated) {
+        const parts = [];
+        if (edible.satiety) parts.push("饱食度 +" + edible.satiety);
+        if (edible.healthRestore) parts.push("生命 +" + edible.healthRestore);
+        this.showToast((parts.length ? parts.join("，") + " · " : "") + "蘑菇幻觉：幻影怪物正在靠近，持续" + edible.mushroomHallucinationHours + "小时");
       } else if (hallucinated) {
         const parts = [];
         if (edible.satiety) parts.push("饱食度 +" + edible.satiety);
